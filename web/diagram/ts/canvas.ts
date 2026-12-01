@@ -2,6 +2,7 @@
  * diagramのキャンバス操作・再描画とブロックの配置・選択を管理する。ブロックはblock.tsとprocedure.ts、保存対象の編集器参照はjson-util.tsで共有する。
  */
 import { assert, msg, MyError } from "@shared/core/util";
+import { imageURL } from "@shared/assets";
 import { Vec2 } from "@shared/core/vector";
 import { AbstractCanvas } from "@shared/canvas";
 import { Button, textColor, UI } from "./ui";
@@ -388,10 +389,9 @@ export class Canvas extends AbstractCanvas {
      * 表示領域に合わせてキャンバスサイズと部品の配置を更新する。
      */
     resizeCanvas() : void {
-        // Set the canvas's internal drawing dimensions to match its display size
-        // window.innerWidth/Height give the viewport dimensions.
-        this.canvas.width  = window.innerWidth;
-        this.canvas.height = window.innerHeight;
+        // Colabは出力領域の固定高を使う。通常版でも表示サイズと描画座標を一致させる。
+        this.canvas.width = this.canvas.clientWidth;
+        this.canvas.height = this.canvas.clientHeight;
 
         // If you're drawing something, you might want to redraw it here
         if (this.ctx) {
@@ -464,7 +464,7 @@ class ToolItem extends UI {
         this.margin = [0, 0, 0, 0];
         this.borderWidth = 0;
         this.icon.onload = this.icon.onerror = () => theCanvas?.requestUpdateCanvas();
-        this.icon.src = `/diagram/images/toolbox/${geBlockName(idx)}.svg`;
+        this.icon.src = imageURL(`/diagram/images/toolbox/${geBlockName(idx)}.svg`);
     }
 
     /**

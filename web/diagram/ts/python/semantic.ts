@@ -20,6 +20,7 @@ import { collectScopeGlobals } from "./global-scope";
 import { analyzePythonKernels, isKernelFunction } from "./kernel";
 import type { PythonKernelAnalysis, PythonKernelLaunch } from "./kernel";
 import { bindModuleArguments, readModuleDefinitions } from "./module-api";
+import { fetchAsset } from "@shared/assets";
 import type { ModuleCallBinding, ModuleDefinition } from "./module-api";
 
 /**
@@ -462,7 +463,7 @@ function readCallable(value: unknown, path: string, constructor = false): Device
  * @returns 検証済みのAPI定義。JSONの宣言順を保持する。
  * @throws 形式・参照・制約に違反する場合のError。
  */
-function readDeviceApi(value: unknown): DeviceApi {
+export function readDeviceApi(value: unknown): DeviceApi {
     const data = record(value, "$");
     if (data.schemaVersion !== 6 || data.callingConventionVersion !== 6 || data.stringPolicyVersion !== 3
         || typeof data.abiHash !== "string" || !/^[0-9a-f]{64}$/.test(data.abiHash)) {
@@ -596,7 +597,7 @@ export function valueSlotTypes(type: PythonType, api: DeviceApi): PythonType[] {
  * @throws HTTP失敗・不正JSON・API形式不正・取消の例外を呼出し元へ伝播する。
  */
 export async function loadDeviceApi(signal?: AbortSignal): Promise<DeviceApi> {
-    const response = await fetch("/diagram/device/device-api.json", { signal, cache: "no-store" });
+    const response = await fetchAsset("/diagram/device/device-api.json", { signal, cache: "no-store" });
     if (!response.ok) {
         throw new Error(`device-api.jsonを読み込めません: HTTP ${response.status}`);
     }

@@ -22,6 +22,8 @@ Node.js 22.12以降。ルートURLから `/diagram/index.html` へ検索条件�
 
 `npm.cmd run verify` で型チェック・公開ビルド・静的確認、`npm.cmd run preview` で `dist/` を配信します。通常のWebビルドにPython・PlatformIO・Emscriptenは不要です。
 
+Colab版は `npm.cmd run verify:colab` で単一HTML・共有VMソース内包のノートブックを生成します。通常版とは別の成果物で、HTTPサーバーを使わずColabの出力欄へ表示します。[Colabの手順](../platforms/colab/README.md)を参照してください。
+
 音声API、BLE・カメラ、AI通信等はブラウザー能力や外部サービスに依存します。Firebase教材管理、game・movie・WebGPUの初期化・画面・資産は含みません。Plotlyによるグラフ表示とPython数値カーネルのC／Wasm生成は維持しています。
 
 [ビルド手順](docs/build-and-test.md)、[作業案内](AGENTS.md)、[構成](docs/architecture.md)、[独立化の記録](docs/web-independence.md)を参照してください。

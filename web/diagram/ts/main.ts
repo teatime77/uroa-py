@@ -10,11 +10,12 @@ import { initURL } from './diagram_util';
 import { initI18n } from '@shared/i18n/reading';
 import { setIsProof } from '@parser';
 import { AppLifecycle } from '@shared/lifecycle';
+import { isColab } from '@shared/assets';
 
 export let application: AppLifecycle;
 
 /** DOM準備後に一度だけ起動し、ページ終了時に全画面の資源を解放する。 */
-function boot(): void {
+export function boot(): void {
     if (window.uroaApp) {
         application = window.uroaApp;
         return;
@@ -62,13 +63,16 @@ function boot(): void {
 declare global {
     interface Window {
         // 既存の診断用API名を維持する。startは教材再生ではなく初期化を共有する。
-        uroaApp: AppLifecycle;
+        uroaApp?: AppLifecycle;
     }
 }
 
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', boot, { once: true });
-}
-else {
-    boot();
+// Colabはcolab-main.tsが前回の資源を解放してから明示的に起動する。
+if (!isColab) {
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', boot, { once: true });
+    }
+    else {
+        boot();
+    }
 }

@@ -1,4 +1,5 @@
 import { assert, fetchText, msg, MyError, parseURL, range } from "../core/util.js";
+import { isColab } from "../assets";
 
 let urlOrigin : string;
 let urlParams : Map<string, string>;
@@ -328,7 +329,8 @@ export class Reading {
 }
 
 async function getTranslationMap(lang_code : string) : Promise<[Map<number, string>, Map<string, number>]> {
-    const url = `${urlBase}/../i18n/translation/${lang_code}.txt?ver=${Date.now()}`;
+    const url = isColab ? `/i18n/translation/${lang_code}.txt`
+        : `${urlBase}/../i18n/translation/${lang_code}.txt?ver=${Date.now()}`;
     let texts = await fetchText(url);
 
     // for chinese text.

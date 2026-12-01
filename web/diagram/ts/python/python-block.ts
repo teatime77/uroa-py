@@ -22,7 +22,9 @@ import { analyzePython, type PythonAnalysis } from "./semantic";
 import { PythonHighlightEditor } from "./highlight-editor";
 import { semanticEditorDiagnostic, syntaxEditorDiagnostic } from "./editor-diagnostics";
 import { openPythonSource } from "./source-dialog";
-import { BrowserPythonRuntime } from "./browser-runtime";
+import type { BrowserPythonRuntime } from "./browser-runtime";
+import type { ColabPythonRuntime } from "./colab-runtime";
+import { imageURL, isColab } from "@shared/assets";
 import { analyzeRemoteSources, createRemoteProgramBuild } from "./remote";
 import type { RemoteProgramAnalysis } from "./remote";
 import { RemoteSession } from "./remote-session";
@@ -55,7 +57,7 @@ export class PythonBlock extends ActionBlock {
     /** ブラウザ実行の完了値。textContentだけで表示する。 */
     private readonly browserOutput = document.createElement("pre");
     /** このブロックが所有するブラウザ実行。C復帰まで保持する。 */
-    private browserRuntime?: BrowserPythonRuntime;
+    private browserRuntime?: BrowserPythonRuntime | ColabPythonRuntime;
     /**
      * 学習者がPythonソースを編集するtextarea。ソースと選択状態の正本。
      */
@@ -210,7 +212,7 @@ export class PythonBlock extends ActionBlock {
         const heading = document.createElement("div");
         Object.assign(heading.style, { display: "flex", alignItems: "center", gap: "8px", font: "bold 18px sans-serif" });
         const icon = document.createElement("img");
-        icon.src = "/diagram/images/toolbox/PythonBlock.svg";
+        icon.src = imageURL("/diagram/images/toolbox/PythonBlock.svg");
         icon.alt = "パイソン";
         icon.width = 30;
         icon.height = 30;
@@ -222,7 +224,9 @@ export class PythonBlock extends ActionBlock {
         const controls = document.createElement("div");
         this.executionTarget.setAttribute("aria-label", "Python実行先");
         this.executionTarget.style.pointerEvents = "auto";
-        for (const [value, label] of [["esp32", "ESP32"], ["browser", "ブラウザ"]]) {
+        // Colab版はノートブック内の共有C++ VMを使う。機器向け実行は通常Web版へ残す。
+        const targets = isColab ? [["colab", "Colab"]] : [["esp32", "ESP32"], ["browser", "ブラウザ"]];
+        for (const [value, label] of targets) {
             const option = document.createElement("option");
             option.value = value;
             option.textContent = label;
@@ -386,7 +390,8 @@ export class PythonBlock extends ActionBlock {
     loadObj(obj: any): void {
         void this.stop().catch(() => undefined);
         super.loadObj(obj);
-        this.executionTarget.value = obj.executionTarget === "browser" ? "browser" : "esp32";
+        this.executionTarget.value = isColab ? "colab"
+            : obj.executionTarget === "browser" || obj.executionTarget === "colab" ? "browser" : "esp32";
         this.replaceSource(typeof obj.source === "string" ? obj.source : "",
             typeof obj.sourceFilename === "string" ? obj.sourceFilename : "");
     }
@@ -666,6 +671,9 @@ export class PythonBlock extends ActionBlock {
             const module = parsePython(source);
             if (module.block.statements.some(statement => statement instanceof ClassDefinition && statement.remote
                 || statement.keyword === "import" && statement.moduleName === "remote")) {
+                if (isColab) {
+                    throw new Error("Colab版ではESP32とのRemote RPCは使えません。通常Web版を使用してください。");
+                }
                 const blocks = [...PythonBlock.instances].filter(block => !block.removed && !block.inToolbox);
                 const browsers = blocks.filter(block => block.executionTarget.value === "browser");
                 const devices = blocks.filter(block => block.executionTarget.value === "esp32");
@@ -704,7 +712,7 @@ export class PythonBlock extends ActionBlock {
             }
             // 構文解析器は共用し、利用可能APIと解析結果は選択したVMごとに分離する。
             const analysis = await analyzePython(module, controller.signal,
-                { target: this.executionTarget.value === "browser" ? "browser" : "esp32" });
+                { target: this.executionTarget.value === "esp32" ? "esp32" : "browser" });
             controller.signal.throwIfAborted();
             if (this.removed || this.editRevision !== revision || this.sourceEditor.value !== source) {
                 controller.abort();
@@ -768,7 +776,7 @@ export class PythonBlock extends ActionBlock {
                 // Actionチェーンでも後続へ進まない。画面の波線・診断説明は保持する。
                 throw new Error("Pythonに問題があります。表示された問題箇所を修正してください。");
             }
-            if (analysis.remote) {
+            if (!isColab && analysis.remote) {
                 if (this.executionTarget.value !== "esp32" || !this.checkedRemote) {
                     throw new Error("RPCはESP32側のPythonBlockからStartしてください");
                 }
@@ -818,12 +826,14 @@ export class PythonBlock extends ActionBlock {
                 await diagramDevice.rpc.call("debug.observe", { receipt }, { signal: controller.signal });
                 return;
             }
-            if (this.executionTarget.value === "browser") {
+            if (this.executionTarget.value === "browser" || this.executionTarget.value === "colab") {
                 if (this.highlightEditor.getBreakpointLines().length !== 0) {
-                    throw new Error("ブラウザ実行ではブレークポイントを解除してください。");
+                    throw new Error("ブラウザ・Colab実行ではブレークポイントを解除してください。");
                 }
                 this.browserOutput.textContent = "";
-                const runtime = this.browserRuntime = new BrowserPythonRuntime();
+                const runtime = this.browserRuntime = isColab
+                    ? new (await import("./colab-runtime")).ColabPythonRuntime()
+                    : new (await import("./browser-runtime")).BrowserPythonRuntime();
                 try {
                     const values = await runtime.run(analysis, controller.signal, text => {
                         if (!this.removed) {
@@ -837,7 +847,8 @@ export class PythonBlock extends ActionBlock {
                     if (!this.removed) {
                         // print済みの出力を保持し、その後ろへ大域変数の結果を表示する。
                         this.browserOutput.textContent += Object.entries(values).map(([name, value]) => {
-                            const text = ArrayBuffer.isView(value) ? `[${Array.from(value as Float32Array).slice(0, 200).join(", ")}] (長さ=${(value as Float32Array).length})` : String(value);
+                            const text = Array.isArray(value) ? `[${value.join(", ")}]`
+                                : ArrayBuffer.isView(value) ? `[${Array.from(value as Float32Array).slice(0, 200).join(", ")}] (長さ=${(value as Float32Array).length})` : String(value);
                             return `${name} = ${text}`;
                         }).join("\n");
                     }
@@ -949,7 +960,7 @@ export class PythonBlock extends ActionBlock {
         if (this.browserRuntime) {
             this.request?.abort();
             this.browserRuntime.stop();
-            this.showStatus("停止要求を送りました。C計算は完了後にVMを停止します。");
+            this.showStatus(isColab ? "Colabへ停止要求を送りました。" : "停止要求を送りました。C計算は完了後にVMを停止します。");
             return Promise.resolve();
         }
         this.debugRequest?.abort();

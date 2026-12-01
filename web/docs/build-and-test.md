@@ -19,6 +19,16 @@ npm.cmd run preview    # distをHTTP配信
 
 静的確認の正本は [check-dist.mjs](../scripts/check-dist.mjs)。HTML/CSSのローカル参照、publicの全ファイルの一致、教材一覧、Worker、VM/コンパイラーのサイズ・SHA-256・ライセンスを確認する。ブラウザー、AI通信、BLE/Wi-Fi、音声、VM実行は別途確認が必要。旧uroaの5アプリ一括テスト入口はこのプロジェクトから削除した。今回、新規の模擬テストは作成・実行していない。
 
+## Colab版
+
+```powershell
+npm.cmd run verify:colab
+```
+
+RPC照合・型チェック・Colabビルド・成果物の静的確認を行います。`../platforms/colab/dist/uroa-py.ipynb`をColabへアップロードし、3個のコードセルを順に実行します。共有C++ VMのビルドはColab側のC++17コンパイラーを使い、Node.js・Git・HTTPサーバーはColab側には不要です。
+
+[build-colab.mjs](../scripts/build-colab.mjs)が資産とソースを内包し、[check-colab.mjs](../scripts/check-colab.mjs)がHTMLのJS構文、外部資産参照、UTF-8、ノートブックとZIP・正本ソースの一致を確認します。この確認はColabのブラウザー操作を実施したことにはなりません。[操作と制限](../../platforms/colab/README.md)を参照してください。
+
 ## RPCとdevice API
 
 RPC生成・照合はWebと、同じuroa-py内のruntime/protocol・ESP32の生成物を一組で対象にする。

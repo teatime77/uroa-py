@@ -1,4 +1,5 @@
 /** PythonBlock用の公開Pythonファイル選択。URL・保存・読込の契約はpython-block.tsのopenSource()を参照する。 */
+import { fetchAsset } from "@shared/assets";
 export interface PythonSourceFile {
     /**
      * 公開一覧で選択したPythonファイルの名前。
@@ -54,7 +55,7 @@ export function openPythonSource(signal: AbortSignal): Promise<PythonSourceFile 
         dialog.showModal();
         void (async () => {
             try {
-                const response = await fetch("/diagram/python-list.json", { signal: request.signal, cache: "no-store" });
+                const response = await fetchAsset("/diagram/python-list.json", { signal: request.signal, cache: "no-store" });
                 if (!response.ok) {
                     throw new Error();
                 }
@@ -80,7 +81,7 @@ export function openPythonSource(signal: AbortSignal): Promise<PythonSourceFile 
                         status.textContent = `${filename} を読み込み中…`;
                         try {
                             // 選択のたびに時刻付きURLで要求し、キャッシュを使わず最新の本文を取得する。
-                            const response = await fetch(`/diagram/python/${encodeURIComponent(filename)}?t=${Date.now()}`,
+                            const response = await fetchAsset(`/diagram/python/${encodeURIComponent(filename)}?t=${Date.now()}`,
                                 { signal: request.signal, cache: "no-store" });
                             if (!response.ok) {
                                 throw new Error();

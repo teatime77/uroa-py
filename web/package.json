@@ -9,6 +9,9 @@
         "preview": "vite preview",
         "check:dist": "node scripts/check-dist.mjs",
         "verify": "npm run build && npm run check:dist",
+        "build:colab": "npm run build:all && node scripts/build-colab.mjs",
+        "check:colab": "node scripts/check-colab.mjs",
+        "verify:colab": "npm run build:colab && npm run check:colab",
         "generate:rpc": "node diagram/rpc/generate.mjs",
         "check:rpc": "node diagram/rpc/generate.mjs --check",
         "typecheck": "tsc --noEmit -p tsconfig.json"

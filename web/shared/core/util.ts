@@ -1,5 +1,6 @@
 /** DOM参照、コレクション操作、取得・保存、教材の再生モードを共有する。 */
 import { latinLetters } from "../i18n/reading.js";
+import { fetchAsset } from "../assets";
 
 export enum PlayMode {
     stop,
@@ -270,14 +271,14 @@ export function isIdentifierLetter(c : string) : boolean {
 }
 
 export async function fetchText(fileURL: string) {
-    const response = await fetch(fileURL);
+    const response = await fetchAsset(fileURL);
     const text = await response!.text();
 
     return text;
 }
 
 export async function fetchTextResponse(fileURL: string) : Promise<string | Response> {
-    const response = await fetch(fileURL);
+    const response = await fetchAsset(fileURL);
     if(response.ok){
         const text = await response!.text();
 
@@ -305,7 +306,7 @@ export function parseURL(): [string, string, Map<string, string>, string] {
     const url = document.location.href;
     const parser = new URL(url);
     // console.log(`href:${url} origin:${parser.origin} pathname:${parser.pathname} search:${parser.search}`)
-    assert(parser.origin + parser.pathname + parser.search == url);
+    // Colabの出力URLにはfragmentが付くことがある。URLの分解はブラウザーへ任せる。
 
     const k = parser.pathname.lastIndexOf("/");
     assert(k != -1);

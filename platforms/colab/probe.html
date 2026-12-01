@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="utf-8">
+    <title>uroa-py Colab表示確認</title>
+    <!-- diagramとは独立した、HTML・Canvas・画像・JSON・Colab通信の実動作確認。 -->
+    <style>
+        #uroa-py-probe { max-width: 640px; padding: 16px; color: #172a3a; background: #f4f8fc; font: 16px sans-serif; }
+        #uroa-py-probe button, #uroa-py-probe input { margin: 6px 0; padding: 8px; }
+        #uroa-py-probe canvas { display: block; width: 100%; height: auto; background: white; }
+        #uroa-py-probe .drop-zone { border: 2px dashed #567d9c; padding: 12px; margin: 12px 0; }
+        #uroa-py-probe pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    </style>
+</head>
+<body>
+<section id="uroa-py-probe">
+    <h2>uroa-py Colab表示確認</h2>
+    <img id="probe-icon" width="40" height="40" alt="埋込みアイコン"
+        src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='8' fill='%23226c9a'/%3E%3Cpath d='M8 28L16 17L23 23L32 10' fill='none' stroke='white' stroke-width='3'/%3E%3C/svg%3E">
+    <ul>
+        <li id="probe-js">JavaScript：未実行</li>
+        <li id="probe-image">埋込み画像：未確認</li>
+        <li id="probe-json">JSON・Canvas：未確認</li>
+    </ul>
+    <p id="probe-title"></p>
+    <canvas id="probe-canvas" width="560" height="220" aria-label="JSONの値を描画する折れ線グラフ"></canvas>
+    <button id="probe-redraw" type="button">再描画してクリックを確認</button>
+    <span id="probe-clicks">0回</span>
+    <div class="drop-zone" id="probe-drop">
+        <label>PC上のJSONを選択、またはここへドロップ：<input id="probe-file" type="file" accept=".json,application/json"></label>
+        <p>形式：<code>{"title":"読込み確認","values":[4,1,6,2,5]}</code></p>
+    </div>
+    <button id="probe-python" type="button">値をColabのPythonへ送信</button>
+    <pre id="probe-python-result" role="status">Python通信：未実行</pre>
+    <pre id="probe-error" role="alert"></pre>
+</section>
+<script type="module">
+(() => {
+    /** この出力内の要素だけを参照する。外部資産の取得やタイマーは作らない。 */
+    const root = document.getElementById("uroa-py-probe");
+    const canvas = root.querySelector("#probe-canvas");
+    const context = canvas.getContext("2d");
+    const error = root.querySelector("#probe-error");
+    const pythonButton = root.querySelector("#probe-python");
+    const redrawButton = root.querySelector("#probe-redraw");
+    /** 別のscript要素の保持・処理順に依存せず、初期JSONを実行コード内の文字列として保持する。 */
+    const initialJson = '{"title":"HTML内のJSON","values":[1,3,2,5,4]}';
+    // JavaScriptの実行とJSONの初期化結果を別々に表示する。
+    root.querySelector("#probe-js").textContent = "JavaScript：実行済み";
+    /** 外部ファイルの読込み境界で適用する、教材データの上限。 */
+    const maxValues = 128;
+    const maxFileBytes = 64 * 1024;
+    /** 検証済みの表示データ。Pythonへ送る値も同じ配列を使う。 */
+    let data;
+    /** 再描画ボタンを押した回数。 */
+    let clicks = 0;
+
+    /** JSONのtitleと有限数値配列を検証した後、グラフを更新する。 */
+    function setData(value) {
+        if (!value || typeof value.title !== "string" || value.title.length > 100
+            || !Array.isArray(value.values) || value.values.length < 2 || value.values.length > maxValues
+            || !value.values.every(item => typeof item === "number" && Number.isFinite(item))) {
+            throw new Error("JSONは100文字以内のtitleと、2〜128個の有限数値のvaluesにしてください。");
+        }
+        data = value;
+        draw();
+        redrawButton.disabled = false;
+        pythonButton.disabled = false;
+        root.querySelector("#probe-json").textContent = `JSON・Canvas：${data.values.length}点を描画`;
+        root.querySelector("#probe-python-result").textContent = "Python通信：現在の値は未送信";
+    }
+
+    /** 同じCanvasへ軸と折れ線を描く。画像・Plotly・外部ライブラリーは使わない。 */
+    function draw() {
+        const left = 42;
+        const top = 18;
+        const width = canvas.width - left - 20;
+        const height = canvas.height - top - 34;
+        const min = Math.min(0, ...data.values);
+        const max = Math.max(1, ...data.values);
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        context.strokeStyle = "#8094a5";
+        context.lineWidth = 1;
+        context.beginPath();
+        context.moveTo(left, top);
+        context.lineTo(left, top + height);
+        context.lineTo(left + width, top + height);
+        context.stroke();
+        context.fillStyle = "#172a3a";
+        context.fillText(String(max), 4, top + 8);
+        context.fillText(String(min), 4, top + height);
+        context.strokeStyle = "#226c9a";
+        context.lineWidth = 3;
+        context.beginPath();
+        data.values.forEach((value, index) => {
+            const x = left + index * width / (data.values.length - 1);
+            const y = top + height - (value - min) * height / (max - min);
+            if (index === 0) {
+                context.moveTo(x, y);
+            }
+            else {
+                context.lineTo(x, y);
+            }
+        });
+        context.stroke();
+        root.querySelector("#probe-title").textContent = data.title;
+    }
+
+    /** 選択・ドロップされたPC上のファイルを読み、失敗時は直前のグラフを保持する。 */
+    async function readFile(file) {
+        error.textContent = "";
+        try {
+            if (!file || file.size > maxFileBytes) {
+                throw new Error("64KiB以内のJSONファイルを1つ選んでください。");
+            }
+            setData(JSON.parse(await file.text()));
+        }
+        catch (failure) {
+            error.textContent = `JSON読込み失敗：${failure.message}`;
+        }
+    }
+
+    /** 実際のColabコールバックへ値を送り、Pythonが計算した件数と合計を表示する。
+     * probe.ipynbがuroa_py_probe.summarizeを登録する。Colab以外で代替応答は作らない。
+     */
+    async function callPython() {
+        const resultElement = root.querySelector("#probe-python-result");
+        if (typeof google === "undefined" || !google.colab?.kernel?.invokeFunction) {
+            resultElement.textContent = "Python通信：Colabの実行中の出力欄で確認してください（未実施）。";
+            return;
+        }
+        pythonButton.disabled = true;
+        resultElement.textContent = "Python通信：応答待ち";
+        try {
+            const response = await google.colab.kernel.invokeFunction("uroa_py_probe.summarize", [data.values], {});
+            const result = response.data["application/json"];
+            resultElement.textContent = `Pythonからの応答：${JSON.stringify(result)}`;
+        }
+        catch (failure) {
+            resultElement.textContent = `Python通信失敗：${failure.message}`;
+        }
+        finally {
+            pythonButton.disabled = false;
+        }
+    }
+
+    /** 埋込みSVGの実際のデコード結果を表示する。 */
+    const icon = root.querySelector("#probe-icon");
+    const updateImageStatus = () => {
+        root.querySelector("#probe-image").textContent = icon.naturalWidth > 0
+            ? "埋込み画像：読込み完了" : "埋込み画像：読込み失敗";
+    };
+    icon.addEventListener("load", updateImageStatus);
+    icon.addEventListener("error", updateImageStatus);
+    if (icon.complete) {
+        updateImageStatus();
+    }
+    redrawButton.addEventListener("click", () => {
+        clicks += 1;
+        draw();
+        root.querySelector("#probe-clicks").textContent = `${clicks}回`;
+    });
+    root.querySelector("#probe-file").addEventListener("change", event => {
+        void readFile(event.target.files[0]);
+        event.target.value = "";
+    });
+    root.querySelector("#probe-drop").addEventListener("dragover", event => {
+        event.preventDefault();
+    });
+    root.querySelector("#probe-drop").addEventListener("drop", event => {
+        event.preventDefault();
+        if (event.dataTransfer.files.length !== 1) {
+            error.textContent = "JSONファイルを1つドロップしてください。";
+            return;
+        }
+        void readFile(event.dataTransfer.files[0]);
+    });
+    pythonButton.addEventListener("click", callPython);
+    // 初期化に失敗しても原因を出し、未設定のdataをボタンから参照させない。
+    // 正常なJSONファイルを読み込めばsetData()が操作を再開する。
+    try {
+        setData(JSON.parse(initialJson));
+    }
+    catch (failure) {
+        error.textContent = `初期JSON読込み失敗：${failure.message}`;
+        redrawButton.disabled = true;
+        pythonButton.disabled = true;
+    }
+})();
+</script>
+</body>
+</html>

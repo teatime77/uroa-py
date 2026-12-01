@@ -33,14 +33,6 @@ class ProgramService {
     uroa::wire::TransferCode::Value adopt(uroa::RpcOwnedBytes &&body);
 
     private:
-    using Code = uroa::wire::TransferCode::Value; ///< 命令検証の詳細結果。
-    /**
-     * @brief コードの形式・命令・参照先を検証する。
-     * @param data コード。
-     * @param length 長さ。
-     * @return 検証結果。
-     */
-    Code validate(const uint8_t *data, size_t length);
     /**
      * @brief PC列の昇順と命令境界を検証する。
      * @param image コード。

@@ -1,6 +1,8 @@
 # uroa-pyの配置と生成先
 
-Web編集器はweb、プラットフォームに依存しないC++はruntime、実行環境固有のホスト・機器・通信はplatformsへ置く。Colab・Raspberry Pi・Picoは案内のみで、今回実装していない。
+Web編集器はweb、プラットフォームに依存しないC++はruntime、実行環境固有のホスト・機器・通信はplatformsへ置く。Colabには単一HTML・ノートブック生成とLinux用C++ホストを追加した。Raspberry Pi・Picoは案内のみ。
+
+Colabの追加実装は[Colab対応の作業計画](../platforms/colab/implementation-plan.md)を参照する。計画と実装・実行確認の状態は区別する。
 
 | 内容 | 現在の配置 |
 |---|---|
@@ -8,6 +10,7 @@ Web編集器はweb、プラットフォームに依存しないC++はruntime、�
 | 共有C++ VM・heap・NumPy・bytecode形式・device API | runtime/vm/ |
 | 共通C++ Protocol・wire型・codec | runtime/protocol/ |
 | ブラウザーC++ホスト・Wasmビルド | platforms/browser/ |
+| Colab用C++ホスト・Python所有者・配布成果物 | platforms/colab/（成果物はdist/） |
 | ESP32の起動・設定 | platforms/esp32/app/diagram-control/ |
 | ESP32の機器・BLE・Wi-Fi・transport・Rpc・services | platforms/esp32/lib/ |
 | 保存専用の旧Protocol | platforms/esp32/lib/protocol-legacy/ |
@@ -22,6 +25,7 @@ VMとProtocolはC++標準ヘッダーだけを使う既存のライブラリー�
 | web/diagram/rpc/*.protoと生成器 | Webの8ファイル、runtime/protocolの8ファイル、ESP32のwifi・servicesの4ファイル |
 | web/diagram/python/device.pyiと生成器 | Webのdevice-api.json、runtime/vmのdevice_api.generated.h/.cpp |
 | platforms/browser/build.py | 指定した出力先のpython-vm.mjs・python-vm.wasm・assets.json等 |
+| web/scripts/build-colab.mjs | platforms/colab/distの単一HTML、ノートブック、同梱ソースZIP |
 
 通常の生成・照合はこのリポジトリー内を対象とする。旧--esp32-dir指定は不要であり、RPC生成器は--checkだけを受け取る。Python生成器は既存の個別出力先指定と--json-onlyを保持する。詳細は各生成器のコメントを参照する。
 
@@ -52,7 +56,7 @@ python platforms/browser/build.py --emsdk <Emscripten-4.0.23のSDK> --output web
 
 元ESP32の追跡ファイル133件をコピーし、全件をコピー直後にbyte比較した。.git・.pio・無視対象のIDE設定は含めない。コピー後の変更は配置に関係するパス・生成先・資料の案内であり、元リポジトリーは変更していない。旧ビルド履歴は過去の証拠であり、現在の確認結果とは区別する。
 
-## 2026-12-01の確認結果
+## ESP32コピー直後の確認結果（2026-12-01）
 
 - コピー元のrevisionは `fa3f83d3a9a88302d96c570722fae1baf470fcdd`。元の133ファイルのSHA-256が作業開始時から変わっていないことを確認した。コピーしたC++の差分は参照先コメントのみで、処理本体・API・通信形式は変更していない。
 - RPCはWeb・共通C++・ESP32の20生成物、device APIはJSONとC++2ファイルの照合に成功。生成物の内容はコピー元のまま一致した。

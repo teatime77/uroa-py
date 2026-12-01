@@ -2,6 +2,7 @@
  * 編集器の共有参照とdiagramのJSON保存・読込みダイアログを接続する。復元処理はindex.tsから渡される。
  */
 import { downloadJson } from "@shared/core/util";
+import { fetchAsset } from "@shared/assets";
 import type { Editor } from "./canvas";
 
 /**
@@ -60,7 +61,7 @@ export function initDiagramOpen(load: (data: any[]) => Promise<void>, signal: Ab
         status.textContent = 'ファイル一覧を取得中…';
         dialog.showModal();
         try {
-            const response = await fetch('/diagram/data-list.json', { signal: request.signal, cache: 'no-store' });
+            const response = await fetchAsset('/diagram/data-list.json', { signal: request.signal, cache: 'no-store' });
             if (!response.ok) throw new Error();
             const files: unknown = await response.json();
             if (!Array.isArray(files) || !files.every(name => typeof name === 'string' &&
@@ -76,7 +77,7 @@ export function initDiagramOpen(load: (data: any[]) => Promise<void>, signal: Ab
                     buttons.forEach(item => { item.disabled = true; });
                     status.textContent = `${name} を読み込み中…`;
                     try {
-                        const response = await fetch(`/diagram/data/${encodeURIComponent(name)}`,
+                        const response = await fetchAsset(`/diagram/data/${encodeURIComponent(name)}`,
                             { signal: request.signal, cache: 'no-store' });
                         if (!response.ok) throw new Error();
                         const data: unknown = await response.json();
