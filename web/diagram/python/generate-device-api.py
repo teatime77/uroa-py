@@ -415,9 +415,8 @@ def main() -> int:
     --inputは入力.pyi、--outputはJSON、--cpp-headerと--cpp-sourceは
     C++成果物の出力先を指定する。既定の入力はこのスクリプトと同じ
     ディレクトリーのdevice.pyi、JSONはweb/public/diagram/device/
-    device-api.jsonとする。既定はWebのJSONだけを生成する。
-    --esp32-dirでESP32ルートを明示すると、そのlib/vm/include/
-    device_api.generated.hとsrc/device_api.generated.cppも対象とする。
+    device-api.jsonとする。C++は同じuroa-py内のruntime/vm/include/
+    device_api.generated.hとsrc/device_api.generated.cppを既定で対象とする。
     個別のC++出力先を使う場合は--cpp-headerと--cpp-sourceを両方指定する。
     既定パスは作業ディレクトリーに依存しない。指定した相対パスは作業
     ディレクトリーを基準とする。
@@ -441,7 +440,6 @@ def main() -> int:
     arguments.add_argument("--output", type=Path,
                            default=PROJECT_DIRECTORY / "public/diagram/device/device-api.json",
                            help="出力JSON（既定: web/public/diagram/device/device-api.json）")
-    arguments.add_argument("--esp32-dir", type=Path, help="C++も対象にするESP32ルート")
     arguments.add_argument("--cpp-header", type=Path,
                            help="出力C++ヘッダー")
     arguments.add_argument("--cpp-source", type=Path,
@@ -449,15 +447,13 @@ def main() -> int:
     arguments.add_argument("--json-only", action="store_true", help="従来通りJSONだけを生成する")
     arguments.add_argument("--check", action="store_true", help="出力せず、生成対象の全成果物との完全一致を確認する")
     options = arguments.parse_args()
-    if options.esp32_dir:
-        if options.json_only or options.cpp_header or options.cpp_source:
-            arguments.error("--esp32-dirと個別C++出力先・--json-onlyは併用できません")
-        options.cpp_header = options.esp32_dir / "lib/vm/include/device_api.generated.h"
-        options.cpp_source = options.esp32_dir / "lib/vm/src/device_api.generated.cpp"
     if bool(options.cpp_header) != bool(options.cpp_source):
         arguments.error("--cpp-headerと--cpp-sourceは両方指定してください")
     if options.json_only and options.cpp_header:
         arguments.error("--json-onlyとC++出力先は併用できません")
+    if not options.json_only and options.cpp_header is None:
+        options.cpp_header = PROJECT_DIRECTORY.parent / "runtime/vm/include/device_api.generated.h"
+        options.cpp_source = PROJECT_DIRECTORY.parent / "runtime/vm/src/device_api.generated.cpp"
     try:
         interface = InterfaceParser(options.input).parse()
         content = (json.dumps(interface, ensure_ascii=False, indent=4) + "\n").encode("utf-8")

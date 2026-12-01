@@ -1,0 +1,14 @@
+{
+  "name": "UroaTransport",
+  "version": "0.1.0",
+  "description": "Declaration-only symmetric transport API for Uroa browser and ESP32",
+  "license": "MIT",
+  "build": {
+    "srcDir": "src"
+  },
+  "dependencies": {
+    "UroaProtocolCore": "*",
+    "UroaBLE": "*",
+    "UroaWiFi": "*"
+  }
+}

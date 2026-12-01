@@ -21,29 +21,28 @@ npm.cmd run preview    # distをHTTP配信
 
 ## RPCとdevice API
 
-通常のRPC生成・照合はWebだけを対象にする。
+RPC生成・照合はWebと、同じuroa-py内のruntime/protocol・ESP32の生成物を一組で対象にする。
 
 ```powershell
 npm.cmd run generate:rpc
 npm.cmd run check:rpc
-node diagram/rpc/generate.mjs --check --esp32-dir D:/usr/prj/esp32
+node diagram/rpc/generate.mjs --check
 ```
 
 機器APIの生成器はPython 3.8以降の標準ライブラリーを使う。環境にあるPythonを指定する。
 
 ```powershell
 python diagram/python/generate-device-api.py --check
-python diagram/python/generate-device-api.py --check --esp32-dir D:/usr/prj/esp32
 ```
 
-既定はWebのJSONのみ。C++を対象にする場合はESP32ルートを明示する。`--check` を外すと生成先を更新するので、別リポジトリーを変更する作業でのみ行う。RPCの旧 `--esp32` 指定は相対位置を推測してしまうため、`--esp32-dir` へ置き換えた。
+既定はWebのJSONとruntime/vmのC++2ファイル。--checkを外すと生成物を更新する。RPCの旧--esp32-dirは廃止し、同じプロジェクト内の固定配置を使用する。Pythonの--json-onlyと個別出力先指定は保持する。
 
 ## ブラウザーVM資産
 
-通常のWebビルドは生成済み資産を使い、C++ VMを再ビルドしない。VMの更新時は別ESP32リポジトリーの `app/diagram-control/browser/build.py` を使用する。
+通常のWebビルドは生成済み資産を使い、C++ VMを再ビルドしない。VMの更新時は同じプロジェクトの `platforms/browser/build.py` を使用する。
 
 ```powershell
-python D:/usr/prj/esp32/app/diagram-control/browser/build.py --emsdk <Emscripten-4.0.23のSDK> --output D:/usr/prj/uroa-py/web/public/diagram/runtime/v1
+python ../platforms/browser/build.py --emsdk <Emscripten-4.0.23のSDK> --output D:/usr/prj/uroa-py/web/public/diagram/runtime/v1
 ```
 
 wccも再生成する場合は同スクリプトへ固定ソースの `--xcc` を渡す。固定commitは `assets.json` と `browser-abi.ts` を参照する。`.mjs`・`.wasm`・`wccfiles.zip` とmanifestを一組で更新し、`node scripts/collect-browser-licenses.mjs`、`npm.cmd run verify` を実行する。今回VMの再ビルドはしていない。

@@ -1,8 +1,25 @@
 # uroa-py
 
-ブロック編集からPythonの編集・解析・バイトコード生成、ブラウザーのC++ VM実行、ESP32への転送・実行・デバッグまでを扱う教材用開発環境です。
+ブロック編集、Pythonの編集・解析・バイトコード生成、ブラウザーのC++ VM実行、ESP32への転送・実行・デバッグを扱う教材用開発環境です。
 
-現在はWeb側の独立化を完了した段階です。ESP32のソースは別リポジトリー `D:/usr/prj/esp32` にあり、このリポジトリーにはまだ取り込んでいません。同じC++ VMのRaspberry Pi・Pico・Colab対応は将来の作業です。
+```text
+uroa-py/
+├─ web/                   # 編集・解析・生成・ブラウザーUI
+├─ runtime/
+│  ├─ vm/                 # 共有C++ VM・heap・bytecode形式・NumPy・device API
+│  └─ protocol/           # C++の共通通信型・codec・生成物
+├─ platforms/
+│  ├─ browser/            # 既存EmscriptenホストとWasmビルド
+│  ├─ esp32/              # PlatformIOアプリ・機器・BLE/Wi-Fi・サービス
+│  ├─ raspberry-pi/       # 追加先の案内のみ（未実装）
+│  ├─ pico/               # Raspberry Pi Picoの追加先（未実装）
+│  └─ colab/              # 追加先の案内のみ（未実装）
+└─ docs/                  # 全体構成・C++規約
+```
+
+同じVMを各環境のホストから使う配置です。Colab・Raspberry Pi・Picoでの実行は今後の作業であり、今回ホストや機器APIは実装していません。
+
+Webの起動:
 
 ```powershell
 cd web
@@ -10,11 +27,13 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-表示されたURLを開くとdiagramへ移動します。Node.js 22.12以降を使用します。
+ESP32は `platforms/esp32/app/diagram-control` をPlatformIOで開きます。ビルドは現在のplatformio.iniのdefault_envsを使います。共有VMとProtocolをruntimeから参照するため、このプロジェクト全体を取得してください。
 
-- [Webの構成と起動](web/README.md)
 - [作業案内](AGENTS.md)
-- [ビルド・静的確認](web/docs/build-and-test.md)
-- [独立化の記録・残る依存](web/docs/web-independence.md)
+- [配置と生成先](docs/project-layout.md)
+- [Webの起動・ビルド](web/README.md)
+- [ESP32の構成](platforms/esp32/README.md)
+- [ESP32のビルド](platforms/esp32/docs/build-and-test.md)
+- [ブラウザー用ホスト](platforms/browser/README.md)
 
-Gitはルートの `.git` で管理します。`web/.git` はありません。元のuroa・esp32の履歴やGit構成は変更していません。
+元の `D:/usr/prj/esp32` の追跡ファイル133件をコピーし、.git・.pio・ローカルIDE設定は持ち込んでいません。元リポジトリーとGit履歴は変更せず、uroa-pyルートの.gitで管理します。コミット・push・公開・ファームウェア書込みはしていません。

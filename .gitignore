@@ -1,0 +1,4 @@
+# Platform build output and Python cache
+**/.pio/
+**/__pycache__/
+*.pyc

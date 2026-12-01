@@ -1,0 +1,21 @@
+{
+  "name": "UroaServices",
+  "version": "0.1.0",
+  "license": "MIT",
+  "build": {
+    "srcDir": "src"
+  },
+  "dependencies": {
+    "UroaProtocolCore": "*",
+    "UroaTransport": "*",
+    "UroaRPC": "*",
+    "UroaVm": "*",
+    "UroaCamera": "*",
+    "UroaBLE": "*",
+    "UroaWiFi": "*",
+    "UroaServo": "*",
+    "UroaIMU": "*",
+    "UroaUltrasonic": "*",
+    "UroaDisplay": "*"
+  }
+}

@@ -1,12 +1,12 @@
 # diagramとESP32の連携
 
-更新日: 2026-11-30（日本時間）。ブラウザー側はuroa、ESP32側は別リポジトリーの`D:\usr\prj\esp32`で管理する。現行ファームウェアは`app/diagram-control/`。
+更新日: 2026-12-01（日本時間）。Web・ESP32・共有C++ VMはuroa-pyで管理する。ファームウェアはplatforms/esp32/app/diagram-control、共通VM・Protocolはruntime、ブラウザーホストはplatforms/browser。
 
 ## Pythonプログラム・VM・デバッグのBLE／Wi-Fi通信
 
 Protocol・transport・Rpcと既存機能の接続を実装した。形式・経路・ACKの対応は[protocol.proto](../../diagram/rpc/protocol.proto)と参照先から生成し、共通[Rpc](../../diagram/ts/rpc/rpc.ts)が要求・分割・期限を管理する。[ControlConnection](../../diagram/ts/ble-wifi/control-connection.ts)はPromiseとUIへ結果を返す。
 
-ESP32側の機器・VMへの接続は[services](../../../../esp32/lib/services/README.md)、共有VMは[lib/vm](../../../../esp32/lib/vm/README.md)へ移した。app/srcは起動と機器名の生成のみ。コードとPCは完成バンドルで採用し、Snapshotは共通uint8列の選択Readで取得する。開始受付・Worker受付・実行完了を区別する。
+ESP32側の機器・VMへの接続は[services](../../../platforms/esp32/lib/services/README.md)、共有VMは[lib/vm](../../../runtime/vm/README.md)へ移した。app/srcは起動と機器名の生成のみ。コードとPCは完成バンドルで採用し、Snapshotは共通uint8列の選択Readで取得する。開始受付・Worker受付・実行完了を区別する。
 
 Remote version 4の窓口はBLE／Wi-Fiで同じ共通基盤を使う。現行VMの通知はNone戻り値・0〜1個のint引数。Python Future構文・VM値・Worker結果反映と配列引数の言語接続は後続段階であり、共通層の型・結果配送の実装とは分ける。Plotly.js・Three.jsはRPC完了後に扱う。
 
@@ -14,17 +14,17 @@ Remote version 4の窓口はBLE／Wi-Fiで同じ共通基盤を使う。現行VM
 
 ## 現行の参照先
 
-以下の別リポジトリーへのリンクは、uroaとesp32を同じ親フォルダーに配置した場合に有効。uroaだけを取得してもESP32側のソースは含まれない。
+以下は同じuroa-py内の参照先。元のesp32リポジトリーとの相対配置には依存しない。
 
 | 内容 | 参照先 |
 |---|---|
-| ESP32側の作業案内・構成 | [AGENTS.md](../../../../esp32/AGENTS.md)、[README](../../../../esp32/README.md)、[設計](../../../../esp32/docs/architecture.md) |
-| 基板・ビルド・書き込み・操作・停止条件 | [diagram-control README](../../../../esp32/app/diagram-control/README.md)、[platformio.ini](../../../../esp32/app/diagram-control/platformio.ini) |
-| BLE／Wi-Fiのバイナリ通信形式 | [protocol.md](../../../../esp32/app/diagram-control/docs/protocol.md) |
-| 配線 | [wiring.md](../../../../esp32/app/diagram-control/docs/wiring.md) |
-| 指令キュー・機器操作・周期・期限監視 | [main.cpp](../../../../esp32/app/diagram-control/src/main.cpp)、[config.h](../../../../esp32/app/diagram-control/include/config.h) |
-| 通信ライブラリー | [BLE](../../../../esp32/lib/ble/README.md)、[Wi-Fi](../../../../esp32/lib/wifi/README.md)、[Protocol](../../../../esp32/lib/protocol/README.md) |
-| 機器ライブラリー | [Servo](../../../../esp32/lib/servo/README.md)、[IMU](../../../../esp32/lib/imu/README.md)、[超音波距離](../../../../esp32/lib/ultrasonic/README.md) |
+| ESP32側の作業案内・構成 | [AGENTS.md](../../../platforms/esp32/AGENTS.md)、[README](../../../platforms/esp32/README.md)、[設計](../../../platforms/esp32/docs/architecture.md) |
+| 基板・ビルド・書き込み・操作・停止条件 | [diagram-control README](../../../platforms/esp32/app/diagram-control/README.md)、[platformio.ini](../../../platforms/esp32/app/diagram-control/platformio.ini) |
+| BLE／Wi-Fiのバイナリ通信形式 | [protocol.md](../../../platforms/esp32/app/diagram-control/docs/protocol.md) |
+| 配線 | [wiring.md](../../../platforms/esp32/app/diagram-control/docs/wiring.md) |
+| 指令キュー・機器操作・周期・期限監視 | [main.cpp](../../../platforms/esp32/app/diagram-control/src/main.cpp)、[config.h](../../../platforms/esp32/app/diagram-control/include/config.h) |
+| 通信ライブラリー | [BLE](../../../platforms/esp32/lib/ble/README.md)、[Wi-Fi](../../../platforms/esp32/lib/wifi/README.md)、[Protocol](../../../runtime/protocol/README.md) |
+| 機器ライブラリー | [Servo](../../../platforms/esp32/lib/servo/README.md)、[IMU](../../../platforms/esp32/lib/imu/README.md)、[超音波距離](../../../platforms/esp32/lib/ultrasonic/README.md) |
 | ブラウザー側の接続・サーボ・センサー | [device-connection.ts](../../diagram/ts/ble-wifi/device-connection.ts)、[servo.ts](../../diagram/ts/hardware/servo.ts)、[imu.ts](../../diagram/ts/hardware/imu.ts) |
 | Wi-Fi画面・保存・カメラ | [接続画面](diagram-esp32-connection-ui.md)、[Wi-Fiガイド](esp32-ble-lab-wifi.md) |
 
@@ -36,7 +36,7 @@ diagramとESP32で既存Service内のDeviceInfo UUIDを`f3641406-00b0-4240-ba50-
 
 BLE接続時のINFO応答後に`sendDeviceInfo()`を呼び、各ブロックの`deviceInfo()`が返す型付き設定をセンサー、アクチュエータの順で生成した`encodeDeviceInfoRecords()`へ渡して送る。IMU6Axis=0・IMU9Axis=1・UltrasonicDistanceSensor=2・Camera=3は種別の1バイト、ServoMotor=128は種別・CH 0〜15・モード（0=角度、1=速度）の3バイト。先頭の版番号や件数は付けず、使用した分だけを送る。末尾の0はIMU6Axisとして解釈されるため、未使用領域を付け足さない。空の図は0バイトで一覧を消去し、20バイト超や不正な書込位置は送信前に拒否する。既存の指令と送信待ち列を共有し、GATT書込は最大2.5秒待つ。
 
-ESP32では`Callbacks::deviceInfo`から内容と接続世代を通常指令のキューへコピーし、`loop()`で現在の接続世代・種別・レコード長・サーボCH／モードを検証する。全件が正しい場合だけ受信順の`deviceInfos`・`deviceInfoCount`へ置き換え、STREAMと旧測定を停止する。不正な場合は以前の一覧を保持する。新しい一覧ではSTREAMを再要求する。結果はシリアルの`DeviceInfo accepted`／`DeviceInfo rejected`で確認する。通常のBLE接続・切断、Wi-Fi制御権解除、キュー飽和では一覧を消去する。BLEからWi-Fi制御権を取得するときは一覧を引き継ぐ。機器の存在確認・ドライバー追加・ARM・STREAM開始は行わない。詳細は[現行protocol.md](../../../../esp32/app/diagram-control/docs/protocol.md)を参照する。
+ESP32では`Callbacks::deviceInfo`から内容と接続世代を通常指令のキューへコピーし、`loop()`で現在の接続世代・種別・レコード長・サーボCH／モードを検証する。全件が正しい場合だけ受信順の`deviceInfos`・`deviceInfoCount`へ置き換え、STREAMと旧測定を停止する。不正な場合は以前の一覧を保持する。新しい一覧ではSTREAMを再要求する。結果はシリアルの`DeviceInfo accepted`／`DeviceInfo rejected`で確認する。通常のBLE接続・切断、Wi-Fi制御権解除、キュー飽和では一覧を消去する。BLEからWi-Fi制御権を取得するときは一覧を引き継ぐ。機器の存在確認・ドライバー追加・ARM・STREAM開始は行わない。詳細は[現行protocol.md](../../../platforms/esp32/app/diagram-control/docs/protocol.md)を参照する。
 
 切断・Wi-Fi切替時にはCharacteristicの参照を解除する。この窓口を持たない旧ファームウェアへのBLE接続は取得段階で失敗するため、両側の対応版を使う。分割転送・DeviceInfo専用のアプリ側ACKは未実装。BLE・Wi-Fiの配送、接続時の再登録、書込成功と内容検証の区別は[control-connection.tsのsendDeviceInfo()](../../diagram/ts/ble-wifi/control-connection.ts)と[device-connection.ts](../../diagram/ts/ble-wifi/device-connection.ts)を正本とする。
 
@@ -58,28 +58,27 @@ IMUBlockと距離ブロックは`retainSensorStream(this)`で共有10Hz STREAM�
 
 Wi-Fiも最大268バイトの同じ混在通知を扱い、HTTPは最新のセンサー通知を1件保持する。機器一覧の再登録とSTREAMの連携は[device-connection.tsのconnectWifi()](../../diagram/ts/ble-wifi/device-connection.ts)を参照する。旧IMU version=1・旧Balance version=2は受信しない。
 
-2026-11-01の今回の変更では型・公開ビルド・成果物の静的確認が成功した。テストはユーザー指定により作成・実行していない。ブラウザー・実BLE／Wi-Fi・実距離測定は未確認。ESP32のビルド結果は別リポジトリーの[検証記録](../../../../esp32/docs/build-and-test.md)を参照し、今回のブラウザー変更の検証結果とは区別する。
+2026-11-01の今回の変更では型・公開ビルド・成果物の静的確認が成功した。テストはユーザー指定により作成・実行していない。ブラウザー・実BLE／Wi-Fi・実距離測定は未確認。ESP32のビルド結果は別リポジトリーの[検証記録](../../../platforms/esp32/docs/build-and-test.md)を参照し、今回のブラウザー変更の検証結果とは区別する。
 
 ## ビルドの分担
 
-ブラウザー側はuroaルートで`npm.cmd run verify`を実行する。ESP32のビルドは含まない。
+Web側はuroa-py/webで`npm.cmd run verify`を実行する。生成済みC++の照合は含み、ファームウェアのコンパイルとUploadは含まない。
 
-ESP32側は別リポジトリーを作業ディレクトリーにして、使用する基板のコマンドを選ぶ。
+ESP32側はuroa-pyの`platforms/esp32/app/diagram-control`へ移動し、現在のdefault_envsだけをビルドする。
 
 ```powershell
-Set-Location D:\usr\prj\esp32
-pio run --project-dir app/diagram-control -e esp32dev
-pio run --project-dir app/diagram-control -e xiao_esp32s3
-pio run --project-dir app/diagram-control -e supermini_esp32s3
+Set-Location D:/usr/prj/uroa-py/platforms/esp32/app/diagram-control
+Get-Content platformio.ini
+pio run -j 1
 ```
 
-`pio`がPATHにない場合は、PlatformIO IDE付属のCLIを使う。Upload・Monitorでは基板と実際のCOMポートを指定する。詳しい手順は上表のアプリREADME、検証記録は[ESP32側のbuild-and-test.md](../../../../esp32/docs/build-and-test.md)を参照する。
+`pio`がPATHにない場合はPlatformIO IDE付属のCLIを使う。bin/build.ps1はuploadも行うため、ビルド確認では実行しない。詳しい配置と生成先は[全体案内](../../../docs/project-layout.md)、検証記録は[ESP32のbuild-and-test.md](../../../platforms/esp32/docs/build-and-test.md)を参照する。
 
 ## 通常通信の共通層
 
 呼出しAPIは[device.proto](../../diagram/rpc/device.proto)を正本とし、[生成器](../../diagram/rpc/generate.mjs)から型・操作表・固定長配置を生成する。[device-connection.ts](../../diagram/ts/ble-wifi/device-connection.ts)が各既存処理へ接続する。生成・照合コマンドと検証範囲は[build-and-test.md](../build-and-test.md)を参照する。
 
-ブラウザー側の通常指令・ACK・通知検証は[control-connection.ts](../../diagram/ts/ble-wifi/control-connection.ts)、GATT配送は[ble-control-transport.ts](../../diagram/ts/ble-wifi/ble-control-transport.ts)、Wi-Fi配送は[robot-wifi.ts](../../diagram/ts/ble-wifi/robot-wifi.ts)を参照する。ESP32側の共通窓口は[control_transport.h](../../../../esp32/lib/transport/include/uroa_transport.h)。担当範囲と通信契約は各ソースの仕様コメントを正本とする。
+ブラウザー側の通常指令・ACK・通知検証は[control-connection.ts](../../diagram/ts/ble-wifi/control-connection.ts)、GATT配送は[ble-control-transport.ts](../../diagram/ts/ble-wifi/ble-control-transport.ts)、Wi-Fi配送は[robot-wifi.ts](../../diagram/ts/ble-wifi/robot-wifi.ts)を参照する。ESP32側の共通窓口は[control_transport.h](../../../platforms/esp32/lib/transport/include/uroa_transport.h)。担当範囲と通信契約は各ソースの仕様コメントを正本とする。
 
 ## 送受信のタイミング
 

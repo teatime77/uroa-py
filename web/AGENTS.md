@@ -18,6 +18,6 @@ diagramによるブロック編集、Pythonの編集・解析・生成・ブラ�
 - 作業前にGit状態と仕様コメントを確認し、既存変更を保持する。
 - `npm.cmd ci`、`npm.cmd run verify` が基本。verifyはRPC生成物照合・型チェック・公開ビルド・成果物の静的確認。ブラウザー・機器・外部サービスの動作成功を意味しない。
 - 新規の模擬テストは指示があるまで追加・実行しない。機能変更に必要なビルドと静的確認を行う。
-- ESP32はまだ別リポジトリー。生成器のC++対象は `--esp32-dir` で明示する。通常のWebビルドはESP32へ書き込まない。
-- ESP32を変更する別作業では、同リポジトリーのAGENTS.mdとplatformio.iniを読み、現在のdefault_envsを使う。VM資産の再生成は [ビルド手順](docs/build-and-test.md) を参照する。
+- ESP32は `../platforms/esp32`、共通C++は `../runtime`。RPC照合はWebと同じリポジトリー内のC++生成物も確認する。通常のWebビルドは生成・ファームウェアビルド・Uploadを行わない。
+- ESP32を変更する別作業では、platforms/esp32/AGENTS.mdとplatformio.iniを読み、現在のdefault_envsを使う。VM資産の再生成は [ビルド手順](docs/build-and-test.md) を参照する。
 - APIキーやパスワードを成果物・保存データ・ログへ追加しない。

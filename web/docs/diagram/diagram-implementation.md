@@ -4,7 +4,7 @@
 
 ## 1. 着手時に決めること
 
-最初に [AGENTS.md](../../AGENTS.md)、対象ソース、Git状態を確認し、既存の変更を保持する。ESP32側の変更では別リポジトリーの[esp32/AGENTS.md](../../../../esp32/AGENTS.md)、robot側の変更ではrobot/AGENTS.md（旧資料: `../../../robot/AGENTS.md`）も読む。現行ファームウェア・通信仕様・送受信タイミングは[ESP32連携ガイド](esp32-integration.md)を参照する。uroa内の旧ESP32フォルダーは廃止対象で、作業先にしない。全体の優先順位は improvement-plan.md（旧資料: `../improvement-plan.md`）、アプリ間の関係は [architecture.md](../architecture.md)、構造体の後続設計は [diagram-struct-design.md](diagram-struct-design.md) にある。
+最初に [AGENTS.md](../../AGENTS.md)、対象ソース、Git状態を確認し、既存の変更を保持する。ESP32側の変更では別リポジトリーの[esp32/AGENTS.md](../../../platforms/esp32/AGENTS.md)、robot側の変更ではrobot/AGENTS.md（旧資料: `../../../robot/AGENTS.md`）も読む。現行ファームウェア・通信仕様・送受信タイミングは[ESP32連携ガイド](esp32-integration.md)を参照する。uroa内の旧ESP32フォルダーは廃止対象で、作業先にしない。全体の優先順位は improvement-plan.md（旧資料: `../improvement-plan.md`）、アプリ間の関係は [architecture.md](../architecture.md)、構造体の後続設計は [diagram-struct-design.md](diagram-struct-design.md) にある。
 
 新しいブロックについて、次の項目を先に決める。
 
@@ -25,7 +25,7 @@
 
 `control/`は制御用のブロックを置き、現在はIMUの傾きから2個のモータ速度を計算するPIDBlock（初版はP制御）を持つ。
 
-`python/`はPythonの字句・構文・意味解析、アセンブリ・バイトコード・デバッグ情報生成と、編集・実行用のPythonBlockを置く。PythonBlockのUI・保存・取消・BLE／Wi-Fi転送とVM開始・停止・停止時表示の分担は[python-block.tsの仕様コメント](../../diagram/ts/python/python-block.ts)、変数・構造体・Call Stackは[debugger-view.ts](../../diagram/ts/python/debugger-view.ts)を参照する。解析と生成のAPI・対応範囲は各ソースの仕様コメント、転送は[bytecode-transfer.ts](../../diagram/ts/ble-wifi/bytecode-transfer.ts)、デバッグ通信は[debug-protocol.ts](../../diagram/ts/ble-wifi/debug-protocol.ts)、ESP32の実行制御は[main.cpp](../../../../esp32/app/diagram-control/src/main.cpp)を参照する。
+`python/`はPythonの字句・構文・意味解析、アセンブリ・バイトコード・デバッグ情報生成と、編集・実行用のPythonBlockを置く。PythonBlockのUI・保存・取消・BLE／Wi-Fi転送とVM開始・停止・停止時表示の分担は[python-block.tsの仕様コメント](../../diagram/ts/python/python-block.ts)、変数・構造体・Call Stackは[debugger-view.ts](../../diagram/ts/python/debugger-view.ts)を参照する。解析と生成のAPI・対応範囲は各ソースの仕様コメント、転送は[bytecode-transfer.ts](../../diagram/ts/ble-wifi/bytecode-transfer.ts)、デバッグ通信は[debug-protocol.ts](../../diagram/ts/ble-wifi/debug-protocol.ts)、ESP32の実行制御は[main.cpp](../../../platforms/esp32/app/diagram-control/src/main.cpp)を参照する。
 
 主な編集対象は `diagram/ts/`。`diagram/lib/` とルート `dist/` は生成物で、`tmp/` のコピーは現行実装ではない。
 

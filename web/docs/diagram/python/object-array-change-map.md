@@ -2,7 +2,7 @@
 
 最終更新：2026-11-26。ブラウザーのChatGPTへ渡して議論を継続できるよう、合意した仕様・現行実装・今後の修正段階をまとめる。対象はuroaでコンパイルし、ESP32上の独自C++ VMで実行するPythonサブセット。CPythonやMicroPythonの移植ではない。
 
-実装済み仕様の正本はソースのコメントとする。形式・呼出し規約は[bytecode.ts](../../../diagram/ts/python/bytecode.ts)、型は[semantic.ts](../../../diagram/ts/python/semantic.ts)、実行は[bytecode_vm.cpp](../../../../../esp32/lib/vm/src/bytecode_vm.cpp)、GCは[bytecode_heap.h](../../../../../esp32/lib/vm/include/bytecode_heap.h)と[bytecode_heap.cpp](../../../../../esp32/lib/vm/src/bytecode_heap.cpp)を参照する。本書の未実装項目は設計共有用であり、実装時にソースへ仕様コメントを記述する。
+実装済み仕様の正本はソースのコメントとする。形式・呼出し規約は[bytecode.ts](../../../diagram/ts/python/bytecode.ts)、型は[semantic.ts](../../../diagram/ts/python/semantic.ts)、実行は[bytecode_vm.cpp](../../../../runtime/vm/src/bytecode_vm.cpp)、GCは[bytecode_heap.h](../../../../runtime/vm/include/bytecode_heap.h)と[bytecode_heap.cpp](../../../../runtime/vm/src/bytecode_heap.cpp)を参照する。本書の未実装項目は設計共有用であり、実装時にソースへ仕様コメントを記述する。
 
 ## 1. 共有する仕様と現在地
 
@@ -54,9 +54,9 @@ def set_member(dst):
 ### 1.4 NumPyとキーワード引数
 
 - NumPyサブセットの処理本体をC++で実装する。float32・uint8の`zeros`・`empty`と実行時shapeは第4段階、`np.empty(n, dtype=object)`と`dtype=np.object_`は第5段階で接続した。
-- object配列の初期化・参照共有・格納可能な要素は[numpy_native.cpp](../../../../../esp32/lib/vm/src/numpy_native.cpp)、型の統合・未定型の扱いは[semantic.ts](../../../diagram/ts/python/semantic.ts)の仕様コメントを参照する。異種Python値の自由な混在は追加しない。
+- object配列の初期化・参照共有・格納可能な要素は[numpy_native.cpp](../../../../runtime/vm/src/numpy_native.cpp)、型の統合・未定型の扱いは[semantic.ts](../../../diagram/ts/python/semantic.ts)の仕様コメントを参照する。異種Python値の自由な混在は追加しない。
 - リストリテラル、`array(float, n)`、確保後の長さ変更は対象外。形状指定のタプルと汎用タプルを区別し、スライス・ビュー・broadcast等は暗黙に追加しない。
-- 既定dtype・emptyの初期化・uint8変換・負の添字・対応オプションは[numpy_native.cpp](../../../../../esp32/lib/vm/src/numpy_native.cpp)、次元数・shape・確保上限は[VM](../../../../../esp32/lib/vm/src/bytecode_vm.cpp)の仕様コメントを参照する。
+- 既定dtype・emptyの初期化・uint8変換・負の添字・対応オプションは[numpy_native.cpp](../../../../runtime/vm/src/numpy_native.cpp)、次元数・shape・確保上限は[VM](../../../../runtime/vm/src/bytecode_vm.cpp)の仕様コメントを参照する。
 - `diagram/python/device.pyi`を共通宣言元とし、コンパイラー用JSONとC++ enumを生成する。`class numpy`は名前空間でありユーザークラスではない。省略可能な項目は`= ...`とし、既定値はC++実装で設定する。
 
 | 関数 | 必須位置引数 | 省略可能な引数のoptionId |
@@ -67,7 +67,7 @@ def set_member(dst):
 
 ### 1.5 第5段階までの実装境界
 
-実装の詳細は[bytecode_vm.h](../../../../../esp32/lib/vm/include/bytecode_vm.h)の`allocateHeapValue()`・`markValues()`・`collectHeap()`と、上記GCソースのコメントを参照する。
+実装の詳細は[bytecode_vm.h](../../../../runtime/vm/include/bytecode_vm.h)の`allocateHeapValue()`・`markValues()`・`collectHeap()`と、上記GCソースのコメントを参照する。
 
 - `BytecodeHeap`は確保一覧・確保・スイープ・全解放を担当する。VMがValue列を再帰マークする。詳細はbytecode_vm.cppのmarkValues()・collectHeap()を参照する。
 - 本体先頭のValue列と後続の数値バイト列を区別する。GCがたどるのはValue列内の本体参照だけ。
@@ -151,8 +151,8 @@ GC採用により、新規lifetime.tsとコンストラクタ所有先の解析�
 | [diagram/python/device_api_cpp.py](../../../diagram/python/device_api_cpp.py) | `CppGenerator.module_enums()`、`record()`、`cpp_type()`、`record_helpers()`、`arguments()`、`result_type()`、`generate()`、`generate_cpp()` | 第3段階で拡張済み | leaves()を削除し、GC本体とC++ recordの変換を生成する。HeapRootの生成は削除済み。 |
 | [diagram/python/device.pyi](../../../diagram/python/device.pyi) | `numpy`・`zeros()`・`empty()`・`object_`、`Vec3`・`IMUValue`等のrecord宣言 | 第1〜5段階で拡張済み | NumPy名前空間・共有シグネチャ・object_のdtype宣言を生成定義へ接続した。 |
 | [public/diagram/device/device-api.json](../../../public/diagram/device/device-api.json) | `schemaVersion`、`callingConventionVersion`、`abiHash`、型・呼出し情報 | 再生成 | 生成元から更新する。JSONを手編集しない。 |
-| [ESP32/include/device_api.generated.h](../../../../../esp32/lib/vm/include/device_api.generated.h) | `device_api::Vec3`、`IMUValue`、`Backend`、`makeNativeApi()` | 第3段階で再生成済み | C++側のrecord値型・Backend署名を維持した。直接編集しない。 |
-| [ESP32/src/device_api.generated.cpp](../../../../../esp32/lib/vm/src/device_api.generated.cpp) | `read_*()`、`write_*()`、`invoke_IMU_get_value()`、`entries`、`abiHash`、`makeNativeApi()`ほか生成スタブ | 第3段階で再生成済み | IMUValueを入れ子のGC本体へ変換し、戻り値を参照1スロットにした。直接編集しない。 |
+| [ESP32/include/device_api.generated.h](../../../../runtime/vm/include/device_api.generated.h) | `device_api::Vec3`、`IMUValue`、`Backend`、`makeNativeApi()` | 第3段階で再生成済み | C++側のrecord値型・Backend署名を維持した。直接編集しない。 |
+| [ESP32/src/device_api.generated.cpp](../../../../runtime/vm/src/device_api.generated.cpp) | `read_*()`、`write_*()`、`invoke_IMU_get_value()`、`entries`、`abiHash`、`makeNativeApi()`ほか生成スタブ | 第3段階で再生成済み | IMUValueを入れ子のGC本体へ変換し、戻り値を参照1スロットにした。直接編集しない。 |
 
 ## 6. ESP32：値・GC本体と実行
 
@@ -160,9 +160,9 @@ GC採用により、新規lifetime.tsとコンストラクタ所有先の解析�
 
 | ファイル | 関数／メソッド・宣言 | 区分 | 変更内容 |
 |---|---|---|---|
-| [include/bytecode_vm.h](../../../../../esp32/lib/vm/include/bytecode_vm.h) | `BytecodeVM::Type`、`Value` | 第2〜3段階で拡張済み | 機器ハンドルとGC本体ポインターを区別する。C++の根・GC統計は削除した。 |
+| [include/bytecode_vm.h](../../../../runtime/vm/include/bytecode_vm.h) | `BytecodeVM::Type`、`Value` | 第2〜3段階で拡張済み | 機器ハンドルとGC本体ポインターを区別する。C++の根・GC統計は削除した。 |
 | 同上 | `NativeCall`、`NativeEntry`、`NativeApi` | 第2段階で契約を拡張 | C++確保APIを使う。同期構築を完了して結果をVMへ返し、C++側へGC対象の参照を持ち越さない。 |
-| [src/bytecode_vm.cpp](../../../../../esp32/lib/vm/src/bytecode_vm.cpp) | `BytecodeVM::start()`、`stop()`、`bindNativeApi()` | 第2〜3段階で拡張済み | Stop・再開始で根を失効させ全本体を解放し、共通形式検証済みの本体型表を借用する。 |
+| [src/bytecode_vm.cpp](../../../../runtime/vm/src/bytecode_vm.cpp) | `BytecodeVM::start()`、`stop()`、`bindNativeApi()` | 第2〜3段階で拡張済み | Stop・再開始で根を失効させ全本体を解放し、共通形式検証済みの本体型表を借用する。 |
 | 同上 | `BytecodeVM::call()`、`ret()` | 第3段階まで接続済み | 局所スロットを根から外し、Pythonの戻り値参照を共有する。本体のコピー・所有先変更は不要。 |
 | 同上 | `BytecodeVM::step()` | 既存 | 本体確保、属性、添字、dtype別の読書き、配列長、コンストラクタ用命令等を実行する。`None`要素のメンバー参照、添字範囲、未初期化フィールド、バイト数計算のoverflowを検査する。 |
 | 同上 | `BytecodeVM::validValue()`、`truth()`、`calculate()` | 既存 | VM参照と機器ハンドルを区別して検査する。配列・オブジェクトを数値として扱わず、未対応の演算を明示的に拒否する。 |
@@ -170,12 +170,12 @@ GC採用により、新規lifetime.tsとコンストラクタ所有先の解析�
 | 同上 | `BytecodeVM::callNative()` | 第2段階で拡張済み | コールバック中にはGCを行わない。成功・待機・失敗のすべてでC++の結果領域を消去する。 |
 | 同上 | `BytecodeVM::allocateText()`、`firstDebugString()`、`debugValueCount()`、`debugValueAt()` | 第3段階で拡張済み | 文字列の回収をGC_LOOPだけに限定し、Snapshotは大域・値スタックの直接の文字列だけを含める。 |
 | 同上 | `BytecodeVM::heapFields()`、`fieldValue()` | 第3段階で追加済み | 型表・本体・フィールド値を照合し、属性操作と生成スタブの変換を検査する。 |
-| [include/bytecode_heap.h](../../../../../esp32/lib/vm/include/bytecode_heap.h)・[src/bytecode_heap.cpp](../../../../../esp32/lib/vm/src/bytecode_heap.cpp) | `BytecodeHeap::Block`、`blocks`、`allocate()`、`contains()`、`sweep()`、`clear()` | 第2〜4段階で拡張済み／探索を簡略化済み | 確保一覧・確保・到達不能本体のスイープ・全解放。本体種別で通常オブジェクトと配列を区別する。 |
+| [include/bytecode_heap.h](../../../../runtime/vm/include/bytecode_heap.h)・[src/bytecode_heap.cpp](../../../../runtime/vm/src/bytecode_heap.cpp) | `BytecodeHeap::Block`、`blocks`、`allocate()`、`contains()`、`sweep()`、`clear()` | 第2〜4段階で拡張済み／探索を簡略化済み | 確保一覧・確保・到達不能本体のスイープ・全解放。本体種別で通常オブジェクトと配列を区別する。 |
 | VMヘッダー・実装 | `allocateHeapValue()`、`markValues()`、`collectHeap()` | 第2段階で追加済み | メインループの安全な位置だけで、大域とメインの局所値から本体先頭のValue列を再帰探索する。 |
-| [include/numpy_native.h](../../../../../esp32/lib/vm/include/numpy_native.h)・[src/numpy_native.cpp](../../../../../esp32/lib/vm/src/numpy_native.cpp) | `numpy_native::Option`、`create()`、`item()`、`attribute()` | 第4段階で追加済み | 共有enumの関数ID・引数番号でzeros/emptyを実行する。既定値・対応オプション・数値変換・添字をC++で扱う。 |
+| [include/numpy_native.h](../../../../runtime/vm/include/numpy_native.h)・[src/numpy_native.cpp](../../../../runtime/vm/src/numpy_native.cpp) | `numpy_native::Option`、`create()`、`item()`、`attribute()` | 第4段階で追加済み | 共有enumの関数ID・引数番号でzeros/emptyを実行する。既定値・対応オプション・数値変換・添字をC++で扱う。 |
 | VMヘッダー・実装 | `Array`、`Array::Dtype`、`Array::getOffset()`、`allocateArray()`、`arrayData()`、`arrayElementValue()`、`callNumpy()`、`arrayItem()`、`arrayAttribute()` | 第4〜5段階で追加・変更済み／primitive・objectを簡略化 | 全配列の生成時の保証・添字計算・借用と、object要素の格納時の型照合を担当する。詳細は各ソースの仕様コメントを参照する。数値データはGC探索しない。 |
-| [include/device_native.h](../../../../../esp32/lib/services/include/device_native.h)・[src/device_native.cpp](../../../../../esp32/lib/services/src/device_native.cpp) | `DeviceNative::IMU_get_value()`、`reset()`、既存の`create()`と機器管理用`Object` | 条件付き | 生成BackendのC++署名を保つならIMU本体の変更は不要で、変換は生成スタブへ置ける。機器ハンドルの管理とVM本体領域の解放を混ぜない。 |
-| [src/main.cpp](../../../../../esp32/app/diagram-control/src/main.cpp) | `nativeApi`初期化、`setup()`、`runBytecode()`、`handle()`、`loop()` | 必須／一部条件付き | NumPy登録をVMへ接続し、終了後の診断表示を新しい参照型へ対応させる。既存の開始・停止・世代変更経路でデータ領域が解放されることを確認する。VMは引き続き`loop()`だけで操作する。 |
+| [include/device_native.h](../../../../platforms/esp32/lib/services/include/device_native.h)・[src/device_native.cpp](../../../../platforms/esp32/lib/services/src/device_native.cpp) | `DeviceNative::IMU_get_value()`、`reset()`、既存の`create()`と機器管理用`Object` | 条件付き | 生成BackendのC++署名を保つならIMU本体の変更は不要で、変換は生成スタブへ置ける。機器ハンドルの管理とVM本体領域の解放を混ぜない。 |
+| [src/main.cpp](../../../../platforms/esp32/app/diagram-control/src/main.cpp) | `nativeApi`初期化、`setup()`、`runBytecode()`、`handle()`、`loop()` | 必須／一部条件付き | NumPy登録をVMへ接続し、終了後の診断表示を新しい参照型へ対応させる。既存の開始・停止・世代変更経路でデータ領域が解放されることを確認する。VMは引き続き`loop()`だけで操作する。 |
 
 既存`Value::Object`と`DeviceNative`の機器管理表は、今回省く「VMオブジェクト本体の参照管理表」とは別物である。機器の登録・停止・resetを廃止する計画ではない。
 
@@ -184,12 +184,12 @@ GC採用により、新規lifetime.tsとコンストラクタ所有先の解析�
 | ファイル | 関数／メソッド・宣言 | 区分 | 変更内容 |
 |---|---|---|---|
 | [diagram/ts/ble-wifi/bytecode-transfer.ts](../../../diagram/ts/ble-wifi/bytecode-transfer.ts) | `checkBytecodeTransfer()` | 既存 | 新しいバイトコード版、ヘッダー、関数・型表の長さと位置を検証する。転送フレーム版とは分離する。 |
-| [ESP32/include/bytecode_format.h](../../../../../esp32/lib/vm/include/bytecode_format.h)・[src/bytecode_format.cpp](../../../../../esp32/lib/vm/src/bytecode_format.cpp) | `BytecodeFormat::Image`、`parseImage()`、`instructionLength()`、配置定数 | 既存・事前整理で追加 | 新しい型表・命令・ヘッダー配置を共通定義へ反映する。VM・受信器・デバッガーへ固定の版別判定を再追加しない。 |
+| [ESP32/include/bytecode_format.h](../../../../runtime/vm/include/bytecode_format.h)・[src/bytecode_format.cpp](../../../../runtime/vm/src/bytecode_format.cpp) | `BytecodeFormat::Image`、`parseImage()`、`instructionLength()`、配置定数 | 既存・事前整理で追加 | 新しい型表・命令・ヘッダー配置を共通定義へ反映する。VM・受信器・デバッガーへ固定の版別判定を再追加しない。 |
 | ESP32/src/bytecode_receiver.cpp（旧資料: `../../../../../esp32/app/diagram-control/src/bytecode_receiver.cpp`） | `BytecodeReceiver::validate()`、`validatePcs()` | 既存 | 新形式・命令・型情報・オペランドと、新しい命令先頭PCを検証する。共通の配置・命令長を使い、受信時固有の検証を更新する。 |
 | ESP32/include/bytecode_receiver.h（旧資料: `../../../../../esp32/app/diagram-control/include/bytecode_receiver.h`） | `MaxLength`、`MaxBundle`、受信コードの公開宣言 | 条件付き | 上限や公開情報を変える場合のみ修正する。ndarrayの要素データは実行時に作るため、通常はbytecode転送へ配列本体を追加しない。 |
 | ESP32/src/bytecode_debugger.cpp（旧資料: `../../../../../esp32/app/diagram-control/src/bytecode_debugger.cpp`） | `BytecodeDebugger::code()`、`clearFlags()`、`applyBreakpoints()`、`installDeployment()` | 既存 | 共通の形式解釈を使って命令範囲を取得する。新しい型表の位置を命令列と混同せず、bit7の設定・解除を命令先頭だけに行う。 |
 | 同上＋include/bytecode_debugger.h（旧資料: `../../../../../esp32/app/diagram-control/include/bytecode_debugger.h`） | `BytecodeDebugger::publishState()`、`handle()`、Snapshot保持メンバー | 既存／一部条件付き | 値スロットと文字列のSnapshot長・上限・取得失敗を扱い、Pausedの同じ停止状態から取得する。 |
-| [ESP32/src/bytecode_vm.cpp](../../../../../esp32/lib/vm/src/bytecode_vm.cpp) | `configureDebugPoints()`、`debugSnapshotLength()`、`copyDebugSnapshot()` | 第3段階で拡張済み | GC参照はclassIdだけを送り、メンバーや配列を列挙しない。 |
+| [ESP32/src/bytecode_vm.cpp](../../../../runtime/vm/src/bytecode_vm.cpp) | `configureDebugPoints()`、`debugSnapshotLength()`、`copyDebugSnapshot()` | 第3段階で拡張済み | GC参照はclassIdだけを送り、メンバーや配列を列挙しない。 |
 | [diagram/ts/ble-wifi/debug-protocol.ts](../../../diagram/ts/ble-wifi/debug-protocol.ts) | `DebugValue`、`DebugSnapshot`、`decodeSnapshot()`、`debugProtocol` | 既存 | 値タグ・スロット・文字列を復号し、GC参照の不透明な表現を検証する。Snapshot形式版と上限をC++側とそろえる。Control／Eventまで無条件に版変更しない。 |
 | 同上 | `PythonDebugTransport.download()`、`accept()`、`invalidateSnapshot()` | 条件付き | 既存のチャンク受信・CRC・世代照合で新Snapshotを扱えるか確認する。必要な箇所だけ変更する。 |
 | [diagram/ts/python/debug-info.ts](../../../diagram/ts/python/debug-info.ts) | `PythonDebugFunction`、`PythonDebugInfo` | 既存 | API表だけでなくユーザークラス・ndarray型、メソッド名・所属と参照スロットを表示できる情報を追加する。 |
@@ -274,7 +274,7 @@ GC採用により、新規lifetime.tsとコンストラクタ所有先の解析�
 
 ### GC簡略化（2026-11-25）
 
-コンパイラーの回収点選定・GC_LOOPと根の範囲を追加し、VMの再帰マークとヒープのスイープに整理した。C++の根登録、確保失敗時のGC・再試行、GC統計、本体IDと本体のSnapshot転送・表示を削除した。詳細な規則は[bytecode.ts](../../../diagram/ts/python/bytecode.ts)と[bytecode_vm.cpp](../../../../../esp32/lib/vm/src/bytecode_vm.cpp)の仕様コメントを参照する。
+コンパイラーの回収点選定・GC_LOOPと根の範囲を追加し、VMの再帰マークとヒープのスイープに整理した。C++の根登録、確保失敗時のGC・再試行、GC統計、本体IDと本体のSnapshot転送・表示を削除した。詳細な規則は[bytecode.ts](../../../diagram/ts/python/bytecode.ts)と[bytecode_vm.cpp](../../../../runtime/vm/src/bytecode_vm.cpp)の仕様コメントを参照する。
 
 ### 共通の作業・確認条件
 
@@ -283,4 +283,4 @@ GC採用により、新規lifetime.tsとコンストラクタ所有先の解析�
 - API生成を変更したらJSONとC++を同時再生成し、--checkで確認する。ABI変更時はWebとファームウェアをそろえ、バイトコードを再生成・再送信する。
 - ESP32のビルドはsupermini_esp32s3のみ。platformio.iniのdefault_envsを確認する。各段階で止め、ユーザーが確認・commit・pushする。
 - テストは作成・実行しない。生成物・ビルド・ソース確認と、ブラウザー・通信・VM実行・実機確認を区別する。
-- コマンドと結果は[uroa](../../build-and-test.md)・[ESP32](../../../../../esp32/docs/build-and-test.md)の記録を参照する。第5段階はWeb・C++・生成APIを同時更新する。
+- コマンドと結果は[uroa](../../build-and-test.md)・[ESP32](../../../../platforms/esp32/docs/build-and-test.md)の記録を参照する。第5段階はWeb・C++・生成APIを同時更新する。

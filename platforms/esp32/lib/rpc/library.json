@@ -1,0 +1,13 @@
+{
+  "name": "UroaRPC",
+  "version": "0.1.0",
+  "description": "Declaration-only API for Uroa BLE/Wi-Fi RPC and shared byte transfers",
+  "license": "MIT",
+  "build": {
+    "srcDir": "src"
+  },
+  "dependencies": {
+    "UroaProtocolCore": "*",
+    "UroaTransport": "*"
+  }
+}

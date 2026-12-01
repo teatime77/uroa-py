@@ -9,10 +9,10 @@
 | 命令番号・バイナリ配置 | 同ファイルの`BytecodeOpcode`・`BytecodeGenerator.encodeBinary()` |
 | 構文解析 | [parser.ts](../../../diagram/ts/python/parser.ts)の`parsePython()` |
 | BLE／Wi-Fi一括転送 | [bytecode-transfer.ts](../../../diagram/ts/ble-wifi/bytecode-transfer.ts) |
-| C++の共通レイアウト・命令長 | [bytecode_format.h](../../../../../esp32/lib/vm/include/bytecode_format.h)・[bytecode_format.cpp](../../../../../esp32/lib/vm/src/bytecode_format.cpp) |
+| C++の共通レイアウト・命令長 | [bytecode_format.h](../../../../runtime/vm/include/bytecode_format.h)・[bytecode_format.cpp](../../../../runtime/vm/src/bytecode_format.cpp) |
 | 受信した命令・PC・文字列の検証 | bytecode_receiver.cpp（旧資料: `../../../../../esp32/app/diagram-control/src/bytecode_receiver.cpp`） |
-| CALL／RET・値・実行上限 | [bytecode_vm.cpp](../../../../../esp32/lib/vm/src/bytecode_vm.cpp) |
-| 数値／object NumPyの生成・引数番号・添字・属性 | [numpy_native.cpp](../../../../../esp32/lib/vm/src/numpy_native.cpp) |
+| CALL／RET・値・実行上限 | [bytecode_vm.cpp](../../../../runtime/vm/src/bytecode_vm.cpp) |
+| 数値／object NumPyの生成・引数番号・添字・属性 | [numpy_native.cpp](../../../../runtime/vm/src/numpy_native.cpp) |
 | ブレークポイント・停止値の通信 | [debug-protocol.ts](../../../diagram/ts/ble-wifi/debug-protocol.ts) |
 
 生成には`PythonAnalysis`を必須とする。`parsePython()`の結果を意味解析した後、診断がない場合だけ生成する。公開ビルド・ファームウェアビルドと、通信・ブラウザー・実機での実行確認は区別する。確認記録は[build-and-test.md](../../build-and-test.md)を参照する。

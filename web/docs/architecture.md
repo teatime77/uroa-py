@@ -17,4 +17,4 @@ Webの公開入口は `diagram/index.html`。ルートの `index.html` は検索
 
 sharedの各フォルダーはnpmパッケージではなく、単一のTypeScript型チェックとViteビルドに含まれる。Python VMと無関係なmovie・game・WebGPUの再生ブロック、起動・停止接続、画面レイヤーは削除した。Firebase・plane・algebra・layoutも含まず、diagramだけを起動する。文字・翻訳・音声と数式解析モードはmain.tsで共通初期化する。
 
-ESP32側は [別リポジトリー](../../../esp32/README.md)。ブラウザー用VM資産はその共通C++ VMから生成済みのものを `public/diagram/runtime/v1` に保持する。ESP32ソースの取込みと他プラットフォームへのVM移植は未実施。
+ESP32は同じuroa-pyのplatforms/esp32、共有C++ VMとProtocolはruntime、ブラウザー用C++ホストはplatforms/browserにある。[配置と生成先](../../docs/project-layout.md)を参照する。ブラウザーの生成済み資産はpublic/diagram/runtime/v1。他環境のVMホストは未実装。

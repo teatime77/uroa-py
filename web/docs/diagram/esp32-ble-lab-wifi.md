@@ -1,6 +1,6 @@
 # ESP32のWi-Fi設定・制御・カメラ
 
-2026-10-30更新: 現行ファームウェアは別リポジトリーの[diagram-control](../../../../esp32/app/diagram-control/README.md)。uroa内の旧`esp32/`と`esp32-ble-lab/`は廃止対象。ファイル名は既存リンクのため維持し、以下の操作・構成の参照先は現行リポジトリーへ更新する。仕様・配線・ビルド・送受信タイミングの入口は[ESP32連携ガイド](esp32-integration.md)を参照する。
+2026-10-30更新: 現行ファームウェアは別リポジトリーの[diagram-control](../../../platforms/esp32/app/diagram-control/README.md)。uroa内の旧`esp32/`と`esp32-ble-lab/`は廃止対象。ファイル名は既存リンクのため維持し、以下の操作・構成の参照先は現行リポジトリーへ更新する。仕様・配線・ビルド・送受信タイミングの入口は[ESP32連携ガイド](esp32-integration.md)を参照する。
 
 ## 実装時の経緯と確認範囲
 
@@ -26,11 +26,11 @@
 
 | ソース | 役割 |
 |---|---|
-| [main.cpp](../../../../esp32/app/diagram-control/src/main.cpp) | 共通指令キュー、機器クラス呼び出し、停止・接続世代・期限監視 |
+| [main.cpp](../../../platforms/esp32/app/diagram-control/src/main.cpp) | 共通指令キュー、機器クラス呼び出し、停止・接続世代・期限監視 |
 | network.cpp（旧資料: `../../../../esp32/app/diagram-control/src/network.cpp`） | WifiNetworkの教材設定・カメラコールバックを接続 |
-| [uroa_wifi.cpp](../../../../esp32/lib/wifi/src/uroa_wifi.cpp) | WifiNetwork: Wi-Fi検索／接続、NVS・mDNS、HTTP／WebSocket・認証 |
-| [uroa_ble.cpp](../../../../esp32/lib/ble/src/uroa_ble.cpp) | BleTransport: BLEサービス・通知と、認証済みWi-Fi設定JSONの分割転送 |
-| [camera.cpp](../../../../esp32/lib/camera/src/camera.cpp) | SenseのPSRAMを使う320×240 JPEG。DevKitとSuperMiniはカメラなし |
+| [uroa_wifi.cpp](../../../platforms/esp32/lib/wifi/src/uroa_wifi.cpp) | WifiNetwork: Wi-Fi検索／接続、NVS・mDNS、HTTP／WebSocket・認証 |
+| [uroa_ble.cpp](../../../platforms/esp32/lib/ble/src/uroa_ble.cpp) | BleTransport: BLEサービス・通知と、認証済みWi-Fi設定JSONの分割転送 |
+| [camera.cpp](../../../platforms/esp32/lib/camera/src/camera.cpp) | SenseのPSRAMを使う320×240 JPEG。DevKitとSuperMiniはカメラなし |
 | [device-connection.ts](../../diagram/ts/ble-wifi/device-connection.ts) | 共有接続、既存ブロックのBLE／Wi-Fi通信、切り替え・取消 |
 | [robot-wifi.ts](../../diagram/ts/ble-wifi/robot-wifi.ts) | BLE設定、Wi-Fi認証・通知、SSID名だけの接続履歴保存 |
 | [robot-wifi-dialog.ts](../../diagram/ts/ble-wifi/robot-wifi-dialog.ts) | SSID一覧／手入力、Wi-Fiパスワード入力・Chrome保存要求、BLE接続中の基板への設定送信 |
@@ -76,7 +76,7 @@ ChromeへのWi-Fiパスワード保存はチェック欄で選ぶ。保存要求
 
 BLEサービスのUUIDは既存のまま。設定Write `f3641404`、結果Read `f3641405`を追加する。文字列JSONは先頭1バイトの0（初期化）・1（続き）・2（確定）を使い、各Writeを20バイト以下に分割する。要求は384バイト未満、結果は512バイト以下。`scan`、`list`（ページ）、`configure`、`info`、`forget`を扱う。結果Readの`key`には教材用固定キーを返し、diagramが対応ファームウェアかを確認する。設定の読み書きには従来どおり暗号化・MITM認証済みBLE接続が必要。通常のサーボBLE通信とは別のCharacteristicを使う。
 
-HTTPポート80の制御・結果読出し窓口は[uroa_wifi.cpp](../../../../esp32/lib/wifi/src/uroa_wifi.cpp)を参照する。WebSocketは81、JPEGの`/capture`は82。接続キーはWi-Fi上で送らず、Web Crypto／mbedTLSのHMAC-SHA256でchallenge・基板ID・Originを認証する。セッションID、要求番号と署名で指令・画像取得要求を検証し、要求番号の再使用を拒否する。制御応答・センサー通知も署名を検証する。1台につきWi-Fi制御は1セッション。
+HTTPポート80の制御・結果読出し窓口は[uroa_wifi.cpp](../../../platforms/esp32/lib/wifi/src/uroa_wifi.cpp)を参照する。WebSocketは81、JPEGの`/capture`は82。接続キーはWi-Fi上で送らず、Web Crypto／mbedTLSのHMAC-SHA256でchallenge・基板ID・Originを認証する。セッションID、要求番号と署名で指令・画像取得要求を検証し、要求番号の再使用を拒否する。制御応答・センサー通知も署名を検証する。1台につきWi-Fi制御は1セッション。
 
 localhostのHTTP開発版はWebSocketを先に試し、接続失敗時はHTTPへ切り替える。HTTPS画面はローカルHTTPを使用する。HTTPでは通知を100ms間隔で取得し、センサーは最新通知を出力する。CORSはHTTPSまたはlocalhost／127.0.0.1のOriginへ返す。Chromeのローカルネットワークアクセス権限によるHTTPのmixed-content例外を使い、`ws://`へ同じ例外が適用されるとは扱わない。[Chrome公式説明](https://developer.chrome.com/blog/local-network-access)。ブラウザーがローカルHTTPを許可しない場合、この直接接続方式は利用できない。mDNS・端末間通信も利用環境で確認する。
 
@@ -95,6 +95,6 @@ npm.cmd run build
 & "$env:USERPROFILE\.platformio\penv\Scripts\platformio.exe" run --project-dir ../../esp32/app/diagram-control -e esp32dev -e xiao_esp32s3 -e supermini_esp32s3
 ```
 
-ブラウザー側の結果は[uroaのbuild-and-test.md](../build-and-test.md)、ファームウェア側の結果は[ESP32の検証記録](../../../../esp32/docs/build-and-test.md)に記録する。2026-10-30の参照先整理では文書のみを変更し、ビルド・Upload・通信・実機確認を再実行していない。OSペアリング・Chrome保存／自動入力・Wi-Fi・mDNS・切り替え・サーボ停止・IMU・カメラ・Android・公開HTTPSの過去の報告は実施時点を区別する。
+ブラウザー側の結果は[uroaのbuild-and-test.md](../build-and-test.md)、ファームウェア側の結果は[ESP32の検証記録](../../../platforms/esp32/docs/build-and-test.md)に記録する。2026-10-30の参照先整理では文書のみを変更し、ビルド・Upload・通信・実機確認を再実行していない。OSペアリング・Chrome保存／自動入力・Wi-Fi・mDNS・切り替え・サーボ停止・IMU・カメラ・Android・公開HTTPSの過去の報告は実施時点を区別する。
 
 距離レコードを含むversion=3通知はBLEと共通の`device-telemetry.ts`で検証する。単に長さが13の倍数かを調べず、種別ごとの長さと距離範囲を全件確認してからDeviceInfo順へ割り当てる。距離はmm単位の数値、0xFFFFはundefined。詳細は[超音波距離ガイド](diagram-ultrasonic.md)を参照する。

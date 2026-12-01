@@ -1,0 +1,9 @@
+{
+  "name": "UroaProtocolCore",
+  "version": "0.1.0",
+  "description": "Symmetric generated protocol codecs for Uroa browser and ESP32",
+  "license": "MIT",
+  "build": {
+    "srcDir": "src"
+  }
+}
