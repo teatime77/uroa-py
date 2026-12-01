@@ -1,8 +1,9 @@
 /**
  * diagramのキャンバス操作・再描画とブロックの配置・選択を管理する。ブロックはblock.tsとprocedure.ts、保存対象の編集器参照はjson-util.tsで共有する。
  */
-import { assert, msg, MyError, range, Vec2 } from "@i18n";
-import { AbstractCanvas } from "@plane";
+import { assert, msg, MyError, range } from "@shared/core/util";
+import { Vec2 } from "@shared/core/vector";
+import { AbstractCanvas } from "@shared/canvas";
 import { Button, textColor, UI } from "./ui";
 import { Block, InputRangeBlock } from "./block";
 import { ActionBlock, NestBlock } from "./procedure";

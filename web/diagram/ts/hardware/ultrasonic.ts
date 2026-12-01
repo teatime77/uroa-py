@@ -3,7 +3,7 @@
  * 接続状態・共有STREAMはdevice.protoから生成したRPC購読APIを使う。
  */
 import type { DistanceRecordValue } from "../ble-wifi/device-wire.generated";
-import { Vec2 } from "@i18n";
+import { Vec2 } from "@shared/core/vector";
 import { DeviceType, FunctionBlock, registerFunctionBlock } from "../block";
 import { diagramDevice, type DeviceConnectionState } from "../ble-wifi/device-connection";
 import { MinDistanceMm, MaxDistanceMm } from "../ble-wifi/device-telemetry";

@@ -19,7 +19,7 @@
 
 ## 構文解析のAPIと対応範囲
 
-入口は`parsePython(text: string): Module`。既に字句解析した配列には`new Parser(tokens, tokenPos = 0).parseSource()`を使う。WebGPUの[Parser](../../../webgpu/ts/parser.ts)を参考にした再帰下降解析で、Pythonの改行とINDENT／DEDENTを保持する。エラーは現在のTokenの`charPos`を含む`SyntaxError`とする。
+入口は`parsePython(text: string): Module`。既に字句解析した配列には`new Parser(tokens, tokenPos = 0).parseSource()`を使う。WebGPUの[Parser](../../../shared/webgpu/parser.ts)を参考にした再帰下降解析で、Pythonの改行とINDENT／DEDENTを保持する。エラーは現在のTokenの`charPos`を含む`SyntaxError`とする。
 
 `parsePython()`は返すModuleの`source`に入力文字列を保持する。アセンブリ生成時の行番号・原文コメントに使い、`toString()`のキャッシュとは分ける。Token配列だけから`Parser.parseSource()`を呼ぶ場合は元ソースを持たず、`source`はundefinedとなる。構文木を手動変更した場合の原文・位置の追従は行わない。
 
@@ -35,7 +35,7 @@
 
 ## Python用構文木
 
-[syntax.ts](../../../diagram/ts/python/syntax.ts)にPython専用クラスを定義する。WebGPU側の[syntax.ts](../../../webgpu/ts/syntax.ts)と同じクラス名を使い、GPU用クラスへの依存は持たない。Pythonで不要な型・シェーダー・バッファ用クラスは作らない。
+[syntax.ts](../../../diagram/ts/python/syntax.ts)にPython専用クラスを定義する。WebGPU側の[syntax.ts](../../../shared/webgpu/syntax.ts)と同じクラス名を使い、GPU用クラスへの依存は持たない。Pythonで不要な型・シェーダー・バッファ用クラスは作らない。
 
 | クラス・表現 | 内容 |
 |---|---|

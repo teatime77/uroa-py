@@ -1,7 +1,7 @@
 /**
  * 明示的なStartで質問を送り、回答を文字列ポートへ渡すAIチャットブロック。通信はai-client.ts、停止と依存順実行はruntime.tsへ委譲する。
  */
-import { Vec2 } from "@i18n";
+import { Vec2 } from "@shared/core/vector";
 import { FunctionBlock, registerFunctionBlock } from "../block";
 import { PortType, theCanvas } from "../diagram_util";
 import { TextPort } from "../port";

@@ -2,7 +2,7 @@
  * diagramの初期化・破棄、ツール番号とブロックの対応、Start操作と保存図の復元を担当する。実行状態はruntime.ts、キャンバスはcanvas.tsが管理する。
  * ESP32への全体停止と破棄時の切断はdevice.protoから生成したRPC APIへ渡す。
  */
-import { msg, assert, $, sleep, MyError } from "@i18n";
+import { msg, assert, $, sleep, MyError } from "@shared/core/util";
 import { InputTextBlock, InputNumberBlock, CompareBlock, InputRangeBlock, CameraBlock, FaceDetectionBlock, CalcBlock, ConditionGate, InputBlock } from "./block";
 import { Canvas, Editor, getTopActions } from "./canvas";
 import { fetchImage, initUI, repaintCount, sendData, startButton, theCanvas, urlOrigin } from "./diagram_util";
@@ -24,7 +24,6 @@ import { PythonBlock } from "./python/python-block";
 export { Variable, Field, Struct, DataType } from "./data_type";
 
 import { isRunning, runBlockChain, runProcedures, runStartFunctions, stopDiagram as stopProcedures, stopFlag } from "./runtime";
-import { testPython } from "./python/parser";
 
 /**
  * diagramの実行停止を通知し、接続中の機器へサーボ停止も要求する。
@@ -283,7 +282,7 @@ async function startProcedures() {
  * URL・UI・接続・保存図の読込みを初期化し、diagram画面を構築する。
  */
 export async function initDiagram(_signal?: AbortSignal){
-    await testPython()
+    // Pythonの解析・生成はPythonBlockで明示実行する。起動時に開発用ソースを取得しない。
     initUI();
     initDeviceConnection(listeners.signal);
     

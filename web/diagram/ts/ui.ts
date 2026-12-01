@@ -1,7 +1,8 @@
 /**
  * キャンバス上のUI部品の矩形・余白・文字・ボタン描画を実装する。ブロックとポートの意味や実行処理は各モジュールへ委ねる。
  */
-import { assert, MyError, msg, Vec2 } from "@i18n";
+import { assert, MyError, msg } from "@shared/core/util";
+import { Vec2 } from "@shared/core/vector";
 import { Canvas } from "./canvas";
 
 /**

@@ -8,16 +8,12 @@
  * 機器APIはdevice_api.generated.cppの生成スタブを通して呼び出す。
  * 関数の単純な型注釈と@kernelはsyntax.tsに位置付きで保持し、kernel.tsが数値計算の制約を検査する。
  */
-import { fetchText, msg } from "@i18n";
 import { Token, TokenSubType, TokenType, lexicalAnalysis } from "./lex.js";
 import {
     AbstractSyntaxNode, App, BlockStatement, CallStatement, ClassDefinition, ConstNum, Fn, KeywordArgument,
     ForStatement, GlobalStatement, IfStatement, Module, RefVar, ReturnStatement, Statement,
     Str, Term, Variable, WhileStatement, indexOpr, isAssignmentToken
 } from "./syntax.js";
-import { generateAssembly, generateBytecode } from "./bytecode.js";
-import { analyzePython } from "./semantic.js";
-import { createNumericKernelArtifact } from "./kernel-c";
 
 /** 改行を保持し、Pythonサブセットを再帰下降で解析する。 */
 export class Parser {
@@ -813,39 +809,4 @@ export function parsePython(text: string): Module {
     const module = new Parser(lexicalAnalysis(text)).parseSource();
     module.source = text;
     return module;
-}
-
-/** 開発用入口は、カーネルがあればIR・C・登録情報、通常プログラムならアセンブリとversion=7を表示する。 */
-export async function testPython(){
-    const text = await fetchText("/diagram/python/a.py")
-    msg(`python:${text}`)
-    const mod = parsePython(text);
-    msg(`  module:\n${mod.block}`);
-
-    const analysis = await analyzePython(mod);
-    // 意味解析は診断を返して続行する。開発用入口でも不完全な結果から生成しない。
-    if (analysis.diagnostics.length !== 0) {
-        for (const diagnostic of analysis.diagnostics) {
-            msg(`  semantic error: ${diagnostic.message} (charPos=${diagnostic.charPos})`);
-        }
-        return;
-    }
-    for (const [name, variable] of analysis.globals) {
-        msg(`  type ${name}: ${JSON.stringify(variable.type)}`);
-    }
-
-    if (analysis.kernelAnalysis.kernels.size !== 0) {
-        const artifact = await createNumericKernelArtifact(analysis);
-        msg(`  numeric IR:\n${JSON.stringify(artifact.ir, null, 4)}`);
-        msg(`  generated C:\n${artifact.generatedC}`);
-        msg(`  kernel manifest:\n${JSON.stringify(artifact.manifest, null, 4)}`);
-        return;
-    }
-
-    const asm = generateAssembly(analysis);
-    msg(`  asm:\n${asm}`);
-
-    const bytecode = generateBytecode(analysis);
-    const hex = Array.from(bytecode, value => value.toString(16).padStart(2, "0")).join(" ");
-    msg(`  bytecode (${bytecode.byteLength} bytes):\n${hex}`);
 }

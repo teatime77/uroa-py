@@ -6,7 +6,7 @@
  * 編集領域の色分け・スクロール追従はhighlight-editor.tsが担当し、ソースはtextareaに保持する。
  * 行ブレークポイントのF9操作・背景・解除の仕様はhighlight-editor.tsのtoggleBreakpoint()を参照する。
  */
-import { Vec2 } from "@i18n";
+import { Vec2 } from "@shared/core/vector";
 import { diagramDevice } from "../ble-wifi/device-connection";
 import type { BytecodeReceipt } from "../ble-wifi/bytecode-transfer";
 import type { DebugAction } from "../ble-wifi/debug-protocol";

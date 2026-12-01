@@ -1,7 +1,7 @@
 /**
  * diagram画面の共有参照・画像・URLと、他モジュールの表示切替を管理する。旧HTTP窓口もここに保持する。
  */
-import { $, msg, parseURL } from "@i18n";
+import { $, msg, parseURL } from "@shared/core/util";
 import type { Canvas } from "./canvas";
 
 /**

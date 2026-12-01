@@ -1,6 +1,6 @@
 # 旧ESP32 BLE Labの構成とmain.cpp解説（履歴）
 
-2026-10-30更新: **この文書はuroa内の旧ファームウェアの履歴資料で、現行仕様書ではない。** 旧`esp32/`と`esp32-ble-lab/`は廃止対象。現行のESP32側は別リポジトリーの`D:\usr\prj\esp32`で管理し、[diagram-control README](../../../esp32/app/diagram-control/README.md)、[通信仕様](../../../esp32/app/diagram-control/docs/protocol.md)、[ESP32連携ガイド](esp32-integration.md)を参照する。
+2026-10-30更新: **この文書はuroa内の旧ファームウェアの履歴資料で、現行仕様書ではない。** 旧`esp32/`と`esp32-ble-lab/`は廃止対象。現行のESP32側は別リポジトリーの`D:\usr\prj\esp32`で管理し、[diagram-control README](../../../../esp32/app/diagram-control/README.md)、[通信仕様](../../../../esp32/app/diagram-control/docs/protocol.md)、[ESP32連携ガイド](esp32-integration.md)を参照する。
 
 以下の「現在」「今回」、関数名・設定値・ビルド／書き込み手順は各節の記録時点を指す。旧パスは削除後に存在するリンクとして扱わず、uroaのGit履歴で当時のファイルを参照する。この解説や過去の確認結果を、現行diagram-controlのAPI・動作確認結果へ読み替えない。
 
@@ -56,7 +56,7 @@ flowchart LR
 | `esp32-ble-lab/firmware/platformio.ini` | `esp32dev`／`xiao_esp32s3`、Arduino、依存ライブラリー、BLE接続数の設定 |
 | `esp32-ble-lab/docs/protocol.md` | BLEパケットの仕様 |
 | [diagram/ts/ble-wifi/device-connection.ts](../../diagram/ts/ble-wifi/device-connection.ts) | uroa側の指令生成・IMU解析・単位変換、BLE接続、ACK待ち、定期PING |
-| [web/src/protocol.ts](../../../robot/esp32-ble-lab/web/src/protocol.ts)、[web/src/ble.ts](../../../robot/esp32-ble-lab/web/src/ble.ts) | 取り込み元の専用Web画面。解説作成時の照合先。今回の移行対象外 |
+| web/src/protocol.ts（旧資料: `../../../robot/esp32-ble-lab/web/src/protocol.ts`）、web/src/ble.ts（旧資料: `../../../robot/esp32-ble-lab/web/src/ble.ts`） | 取り込み元の専用Web画面。解説作成時の照合先。今回の移行対象外 |
 | `Arduino.h` | `setup()`、`loop()`、`millis()`、シリアル出力など |
 | `Wire.h` | I²C通信。PCA9685とIMUが同じバスを使う |
 | `NimBLEDevice.h` | BLEサーバー、接続イベント、書き込み・通知 |

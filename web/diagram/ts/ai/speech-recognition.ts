@@ -1,7 +1,7 @@
 /**
  * Startで単発の音声認識を開始し、セッション終了後に確定文字列を出力する。認識終了のstopと、全体停止のabortを区別する。
  */
-import { Vec2 } from "@i18n";
+import { Vec2 } from "@shared/core/vector";
 import { FunctionBlock, registerFunctionBlock } from "../block";
 import { PortType, theCanvas } from "../diagram_util";
 import { TextPort } from "../port";

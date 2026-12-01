@@ -1,7 +1,7 @@
 /**
  * 入力の型情報から時系列グラフを構成し、履歴・描画予約・DOMの寿命を管理する。
  */
-import { Vec2 } from "@i18n";
+import { Vec2 } from "@shared/core/vector";
 import type { Data, Layout } from "plotly.js";
 import { FunctionBlock, registerFunctionBlock } from "../block";
 import { PortType, theCanvas } from "../diagram_util";

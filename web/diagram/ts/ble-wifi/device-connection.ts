@@ -8,7 +8,7 @@
 
 import { makeProvisionQuery, provisionOps } from "./device-json.generated";
 import { gattUuids as BLE_UUID } from "./device-wire.generated";
-import { Vec2 } from "@i18n";
+import { Vec2 } from "@shared/core/vector";
 import { DeviceType, FunctionBlock, registerFunctionBlock } from "../block";
 import { Button, type Attr, type UI } from "../ui";
 import { theCanvas } from "../diagram_util";

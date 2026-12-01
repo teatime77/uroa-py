@@ -1,0 +1,57 @@
+[
+  {
+    "idx": 0,
+    "typeName": "DeviceConnectionBlock",
+    "x": 213,
+    "y": 99,
+    "ports": []
+  },
+  {
+    "idx": 1,
+    "typeName": "IMUBlock",
+    "x": 710,
+    "y": 56,
+    "ports": [
+      {
+        "idx": 0,
+        "destinations": [
+          1
+        ],
+        "dataType": {
+          "typeName": "IMU",
+          "dimensions": []
+        }
+      }
+    ]
+  },
+  {
+    "idx": 2,
+    "typeName": "PlotBlock",
+    "x": 664,
+    "y": 281,
+    "ports": [
+      {
+        "idx": 1,
+        "destinations": []
+      }
+    ]
+  },
+  {
+    "idx": 3,
+    "typeName": "PythonBlock",
+    "x": 137,
+    "y": 552,
+    "ports": [
+      {
+        "idx": 2,
+        "destinations": []
+      },
+      {
+        "idx": 3,
+        "destinations": []
+      }
+    ],
+    "source": "# PythonBlockで実行する。Servoとsleepはimportなしで使う。\n# CH0・CH1・CH2を角度モード（mode=0）で動かす。\n# 現行ファームウェアの角度範囲60〜120度を、10度ずつ2秒間隔で1回進める。\n# 3個へ同じ角度を順に指令するため、厳密な同時更新ではない。\n# enable()は一度90度で有効化し、その後ループで最小角を指令する。\n# 最大角で2秒待って終了する。終了後も角度を保持し、全体Stopで出力を停止する。\ndef cycle():\n    angle = 0.0\n    while angle < 2.0 * PI:\n        deg = 90.0 + 80.0 * sin(angle)\n\n        L1.set_angle(deg)\n        L2.set_angle(deg)\n        L3.set_angle(deg)\n        L4.set_angle(deg)\n\n        R1.set_angle(deg)\n        R2.set_angle(deg)\n        R3.set_angle(deg)\n        R4.set_angle(deg)\n        \n        sleep(interval)\n        angle += angle_step\n\nPI = 3.14159265359\nangle_step = (2.0 * PI) / 100.0\ninterval = 0.01\n\nL1 = Servo(0, 0)\nL2 = Servo(2, 0)\nL3 = Servo(4, 0)\nL4 = Servo(6, 0)\n\nR1 = Servo(8, 0)\nR2 = Servo(10, 0)\nR3 = Servo(12, 0)\nR4 = Servo(14, 0)\n\nL1.enable()\nL2.enable()\nL3.enable()\nL4.enable()\n\nR1.enable()\nR2.enable()\nR3.enable()\nR4.enable()\n\nwhile True:\n    cycle()\n",
+    "sourceFilename": "servo9.py"
+  }
+]

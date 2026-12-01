@@ -1,7 +1,7 @@
 /**
  * カメラの単一フレームを使うAIブロックの接続・取消・結果表示を共通化する。画像の取得元はCameraBlock、送信内容と結果出力は派生型が担当する。
  */
-import { Vec2 } from "@i18n";
+import { Vec2 } from "@shared/core/vector";
 import { CameraBlock, FunctionBlock } from "../block";
 import { PortType, theCanvas } from "../diagram_util";
 import { Port } from "../port";

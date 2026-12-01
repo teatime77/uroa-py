@@ -1,7 +1,7 @@
 /**
  * 編集器の共有参照とdiagramのJSON保存・読込みダイアログを接続する。復元処理はindex.tsから渡される。
  */
-import { downloadJson } from "@i18n";
+import { downloadJson } from "@shared/core/util";
 import type { Editor } from "./canvas";
 
 /**

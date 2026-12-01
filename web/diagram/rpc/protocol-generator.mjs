@@ -47,8 +47,8 @@ function doc(brief, params = [], result) {
         ...(result ? [` * @return ${result}`] : []), " */"].join("\n");
 }
 
-/** 完成形Protocolの成果物を返す。書込みと--checkは呼出し側がまとめて行う。 */
-export function generateProtocol(directory, esp32) {
+/** 指定されたESP32ルートだけをC++出力先とし、書込みと--checkは呼出し側が行う。 */
+export function generateProtocol(directory, esp32Directory) {
     const root = new protobuf.Root();
     const originalResolve = root.resolvePath;
     const require = createRequire(import.meta.url);
@@ -738,11 +738,11 @@ export function priorityStop(channel: number, bytes: RpcByteView): boolean {
         [resolve(directory, "../ts/protocol/protocol-messages.generated.ts"), tsModels],
         [resolve(directory, "../ts/protocol/protocol-codec.generated.ts"), ts.join("\n\n") + "\n"],
     ];
-    if (esp32) {
-        outputs.push([resolve(directory, "../../../esp32/lib/protocol/include/protocol_constants.generated.h"), cppConstants],
-            [resolve(directory, "../../../esp32/lib/protocol/include/protocol_messages.generated.h"), cppModels],
-            [resolve(directory, "../../../esp32/lib/protocol/include/protocol_codec.generated.h"), cppHeader],
-            [resolve(directory, "../../../esp32/lib/protocol/src/protocol_codec.generated.cpp"), cppPreamble + "\nnamespace uroa {\n    namespace protocol_codec {\n" + indent(indent(cpp.join("\n\n"))) + "\n    }\n}\n"]);
+    if (esp32Directory) {
+        outputs.push([resolve(esp32Directory, "lib/protocol/include/protocol_constants.generated.h"), cppConstants],
+            [resolve(esp32Directory, "lib/protocol/include/protocol_messages.generated.h"), cppModels],
+            [resolve(esp32Directory, "lib/protocol/include/protocol_codec.generated.h"), cppHeader],
+            [resolve(esp32Directory, "lib/protocol/src/protocol_codec.generated.cpp"), cppPreamble + "\nnamespace uroa {\n    namespace protocol_codec {\n" + indent(indent(cpp.join("\n\n"))) + "\n    }\n}\n"]);
     }
     return outputs;
 }

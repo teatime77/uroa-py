@@ -4,8 +4,8 @@
 
 ## 使い方
 
-1. 距離の混在Telemetryに対応した[diagram-control](../../../esp32/app/diagram-control/README.md)を書き込む。DOIT ESP32 DEVKIT V1は`esp32dev`環境を使う。
-2. HC-SR04を配線する。現行設定はTRIG=GPIO25、ECHO=GPIO26。ECHOは分圧またはレベル変換して接続する。[配線表](../../../esp32/app/diagram-control/docs/wiring.md#hc-sr04doit-esp32-devkit-v1)を参照する。
+1. 距離の混在Telemetryに対応した[diagram-control](../../../../esp32/app/diagram-control/README.md)を書き込む。DOIT ESP32 DEVKIT V1は`esp32dev`環境を使う。
+2. HC-SR04を配線する。現行設定はTRIG=GPIO25、ECHO=GPIO26。ECHOは分圧またはレベル変換して接続する。[配線表](../../../../esp32/app/diagram-control/docs/wiring.md#hc-sr04doit-esp32-devkit-v1)を参照する。
 3. 機器接続ブロックと超音波距離ブロックを配置してからESP32へ接続する。接続時に図のセンサー・アクチュエータ一覧をDeviceInfoとして登録する。
 4. 登録された距離ブロックがあれば共有STREAMを10Hzで要求する。Startを押す必要はない。枠に接続・登録・測定状態を表示し、下部の出力はmm単位の数値となる。
 5. PlotBlockへ配線すると距離の推移を表示できる。距離ポートは数値だけを出すため、Plotの横軸にはブラウザーでの受信時刻を使う。

@@ -1,4 +1,4 @@
-import { Vec2 } from "@i18n";
+import { Vec2 } from "@shared/core/vector";
 import { FunctionBlock, registerFunctionBlock } from "../block";
 import { imuStruct, imuType, type IMUValue } from "../data_type";
 import { PortType, theCanvas } from "../diagram_util";

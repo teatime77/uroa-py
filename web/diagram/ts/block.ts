@@ -5,7 +5,8 @@ import { wireValues } from "./ble-wifi/device-wire.generated";
 import type { DeviceRegistration, DeviceTelemetryRecord } from "./ble-wifi/device-telemetry";
 ///<reference path="ui.ts" />
 
-import { assert, msg, MyError, sum, Vec2 } from "@i18n";
+import { assert, msg, MyError, sum } from "@shared/core/util";
+import { Vec2 } from "@shared/core/vector";
 import { Term, Rational, ConstNum, RefVar, App, parseMath, SyntaxError } from "@parser";
 import { cameraIcon, cameraImg, notchRadius, PortType, theCanvas } from "./diagram_util";
 import { nest_h1, sendData } from "./diagram_util";

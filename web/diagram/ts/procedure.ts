@@ -1,7 +1,9 @@
 /**
  * 順番に実行するアクションと、条件分岐・繰返し・他アプリ再生を実装する。停止可能な実行待機と連鎖実行はruntime.tsを利用する。
  */
-import { msg, Speech, sleep, MyError, assert, setVoiceLanguageCode, Vec2 } from "@i18n";
+import { msg, sleep, MyError, assert } from "@shared/core/util";
+import { Speech, setVoiceLanguageCode } from "@shared/i18n/speech";
+import { Vec2 } from "@shared/core/vector";
 import { runBlockChain, stopFlag, waitProcedure } from "./runtime";
 import { tab, Attr } from "./ui";
 import { Block, makeFunctionBlockByTypeName } from "./block";

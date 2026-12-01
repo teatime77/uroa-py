@@ -3,7 +3,7 @@
  * 状態・共有STREAMはdevice.protoのRPC購読APIへ渡し、登録と配送はdevice-connection.tsへ委譲し、復号済みの型付き測定値だけを受け取る。
  */
 import type { ImuRecordValue } from "../ble-wifi/device-wire.generated";
-import { Vec2 } from "@i18n";
+import { Vec2 } from "@shared/core/vector";
 import { DeviceType, FunctionBlock, registerFunctionBlock } from "../block";
 import { diagramDevice, type DeviceConnectionState } from "../ble-wifi/device-connection";
 import { imuStruct, type IMUValue } from "../data_type";

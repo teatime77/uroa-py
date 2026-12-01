@@ -1,7 +1,8 @@
 /**
  * ブロック間の実行接続・データ接続と値の配送を担当する。データ型の検証と構造体コピーはdata_type.tsへ委譲する。
  */
-import { msg, MyError, assert, remove, $, parseURL, Vec2, append } from "@i18n";
+import { msg, MyError, assert, remove, $, parseURL, append } from "@shared/core/util";
+import { Vec2 } from "@shared/core/vector";
 import { tab } from "./ui";
 import { Block } from "./block";
 import { notchRadius, PortType, theCanvas } from "./diagram_util";

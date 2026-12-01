@@ -95,10 +95,10 @@ RPC完了後の別作業とするもの：
 | [bytecode.ts](../../../diagram/ts/python/bytecode.ts) | 通常入口はversion 7、ブラウザ入口はversion 7/8。RPC用の生成・登録情報と、必要な形式更新は未実装。 |
 | [python-block.ts](../../../diagram/ts/python/python-block.ts) | 実行先はESP32かブラウザの選択。両方を一組として開始・停止する経路はない。 |
 | [browser-runtime.ts](../../../diagram/ts/python/browser-runtime.ts)・[browser-vm-worker.ts](../../../diagram/ts/python/browser-vm-worker.ts) | 実行ごとにWorkerを生成し、終了時に破棄する。Remote公開中の保持、要求受付、メソッド実行、応答が必要。 |
-| [browser/host.cpp](../../../../esp32/app/diagram-control/browser/host.cpp) | 共通C++ VMへのC公開関数、print、同期CALL_KERNELがある。外部から登録済みユーザーメソッドを呼ぶ入口はない。 |
-| [bytecode_vm.h](../../../../esp32/app/diagram-control/include/bytecode_vm.h)・[bytecode_vm.cpp](../../../../esp32/app/diagram-control/src/bytecode_vm.cpp) | PC・値スタック・フレームを持つVM。NativePendingは同じ命令を次tickで再試行する仕組みであり、即時にFutureを返すRPCとは区別する。 |
-| [bytecode_heap.h](../../../../esp32/app/diagram-control/include/bytecode_heap.h)・[bytecode_heap.cpp](../../../../esp32/app/diagram-control/src/bytecode_heap.cpp) | 移動しないマーク＆スイープGC。根と再帰マークはVM側。非同期処理へVM内部の借用ポインターを持ち越さない規約がある。 |
-| [control-connection.ts](../../../diagram/ts/ble-wifi/control-connection.ts)・[control_transport.h](../../../../esp32/app/diagram-control/include/control_transport.h) | BLE／Wi-Fiの経路・接続世代・制御権を共通化している。RPCの双方向配送窓口は追加が必要。 |
+| [browser/host.cpp](../../../../../esp32/app/diagram-control/browser/host.cpp) | 共通C++ VMへのC公開関数、print、同期CALL_KERNELがある。外部から登録済みユーザーメソッドを呼ぶ入口はない。 |
+| [bytecode_vm.h](../../../../../esp32/lib/vm/include/bytecode_vm.h)・[bytecode_vm.cpp](../../../../../esp32/lib/vm/src/bytecode_vm.cpp) | PC・値スタック・フレームを持つVM。NativePendingは同じ命令を次tickで再試行する仕組みであり、即時にFutureを返すRPCとは区別する。 |
+| [bytecode_heap.h](../../../../../esp32/lib/vm/include/bytecode_heap.h)・[bytecode_heap.cpp](../../../../../esp32/lib/vm/src/bytecode_heap.cpp) | 移動しないマーク＆スイープGC。根と再帰マークはVM側。非同期処理へVM内部の借用ポインターを持ち越さない規約がある。 |
+| [control-connection.ts](../../../diagram/ts/ble-wifi/control-connection.ts)・control_transport.h（旧資料: `../../../../../esp32/app/diagram-control/include/control_transport.h`） | BLE／Wi-Fiの経路・接続世代・制御権を共通化している。RPCの双方向配送窓口は追加が必要。 |
 
 共通APIと生成対象の固定長配置は`.proto`、機器操作・センサー通知・コード一括転送・デバッグの既存アダプターは各ソースのコメントを参照する。Python RPC要求を最新値だけ保持するセンサー通知領域へ上書きせず、要求を識別して処理する方針は維持する。
 
@@ -166,9 +166,9 @@ RPC完了後の別作業とするもの：
 | [control-connection.ts](../../../diagram/ts/ble-wifi/control-connection.ts)・[生成codec](../../../diagram/ts/ble-wifi/device-rpc-codec.generated.ts)（旧`rpc-codec.ts`は生成化2で削除） | 手書きのパケット作成・復号と、操作別に重複する送信・応答解釈を生成した型別の読み書きへ置き換える。汎用codecを補助処理として残す場合も生成APIの内部から共用し、呼出元が手で配置表を選んで読み書きする対応付けを残さない。 | 共通の待ち列・ACK照合・PING・期限監視・STOP優先。生成された各操作から同じ基盤を利用する。 |
 | [ble-control-transport.ts](../../../diagram/ts/ble-wifi/ble-control-transport.ts)・[robot-wifi.ts](../../../diagram/ts/ble-wifi/robot-wifi.ts) | 操作ごとに手書きした窓口選択や配送分岐、同型の応答読出し。 | BLE／HTTP／WebSocketの入出力、認証、制御権、画像を含む接続資源の寿命。 |
 | [bytecode-transfer.ts](../../../diagram/ts/ble-wifi/bytecode-transfer.ts)・[debug-protocol.ts](../../../diagram/ts/ble-wifi/debug-protocol.ts)・[rpc-protocol.ts](../../../diagram/ts/ble-wifi/rpc-protocol.ts) | 転送フレーム・一覧・イベント・結果等の手書きのフィールド配置、同じ通信検査、専用窓口への接続。 | 転送・停止・プログラム世代・実行nonceの状態と、機能固有の検証。共用できる転送手順は共通基盤へまとめる。 |
-| ESP32の[uroa_protocol.h](../../../../esp32/lib/protocol/include/uroa_protocol.h)・[uroa_protocol.cpp](../../../../esp32/lib/protocol/src/uroa_protocol.cpp) | 手書きで残る固定長の読出し・書込みと、生成済み定義と重複した型・番号・配置。 | 機器側の意味・状態に依存する処理があれば機能本体へ整理し、単なる旧codecの互換窓口として残さない。 |
-| ESP32の[main.cpp](../../../../esp32/app/diagram-control/src/main.cpp)・[control_transport.cpp](../../../../esp32/app/diagram-control/src/control_transport.cpp) | 通信バイト列からの手書きの操作判定・引数取出し・結果パケット作成。 | キュー、STOP、機器操作、周期処理、接続元と世代の検査、VM・センサー・サーボの処理本体。 |
-| ESP32の[bytecode_receiver.cpp](../../../../esp32/app/diagram-control/src/bytecode_receiver.cpp)・[bytecode_debugger.cpp](../../../../esp32/app/diagram-control/src/bytecode_debugger.cpp)・[bytecode_rpc.cpp](../../../../esp32/app/diagram-control/src/bytecode_rpc.cpp)、`lib/ble`・`lib/wifi` | それぞれの通信形式の手書き復号・符号化と、生成側と重複する配送分岐。 | バイトコード・PC検証、停止値の作成、Python RPCの登録・要求管理、通信タスク・認証と接続の責任。 |
+| ESP32の[uroa_protocol.h](../../../../../esp32/lib/protocol/include/uroa_protocol.h)・[uroa_protocol.cpp](../../../../../esp32/lib/protocol/src/uroa_protocol.cpp) | 手書きで残る固定長の読出し・書込みと、生成済み定義と重複した型・番号・配置。 | 機器側の意味・状態に依存する処理があれば機能本体へ整理し、単なる旧codecの互換窓口として残さない。 |
+| ESP32の[main.cpp](../../../../../esp32/app/diagram-control/src/main.cpp)・control_transport.cpp（旧資料: `../../../../../esp32/app/diagram-control/src/control_transport.cpp`） | 通信バイト列からの手書きの操作判定・引数取出し・結果パケット作成。 | キュー、STOP、機器操作、周期処理、接続元と世代の検査、VM・センサー・サーボの処理本体。 |
+| ESP32のbytecode_receiver.cpp（旧資料: `../../../../../esp32/app/diagram-control/src/bytecode_receiver.cpp`）・bytecode_debugger.cpp（旧資料: `../../../../../esp32/app/diagram-control/src/bytecode_debugger.cpp`）・bytecode_rpc.cpp（旧資料: `../../../../../esp32/app/diagram-control/src/bytecode_rpc.cpp`）、`lib/ble`・`lib/wifi` | それぞれの通信形式の手書き復号・符号化と、生成側と重複する配送分岐。 | バイトコード・PC検証、停止値の作成、Python RPCの登録・要求管理、通信タスク・認証と接続の責任。 |
 
 Pythonソースから抽出する公開オブジェクト・メソッドの登録情報は、引き続き[remote.ts](../../../diagram/ts/python/remote.ts)で生成する。利用者のPythonメソッドを固定の`.proto`へ重複記述せず、Python呼出しを運ぶ共通の通信型・送受信処理を生成対象にする。Futureや配列という新機能の追加は既存の第4〜5段階で行い、今回の生成化に混ぜて実装済みとは扱わない。
 
@@ -209,18 +209,18 @@ Pythonソースから抽出する公開オブジェクト・メソッドの登�
 
 | 通信 | 現行の定義元・生成状態 | ブラウザ側 | ESP32側 | 置換候補と維持する責任 |
 |---|---|---|---|---|
-| 通常指令・Status（サーボ、STREAM、PING、INFO、VM開始・停止） | `.proto`の`CommandPacket`・`StatusPacket`と既存Protocol。APIと実パケットの対応は手書き。 | [control-connection.ts](../../../diagram/ts/ble-wifi/control-connection.ts)の`send()`／`receive()`、[device-connection.ts](../../../diagram/ts/ble-wifi/device-connection.ts)の`rpc`・`hardwareStatus()`・サーボ操作。 | [main.cpp](../../../../esp32/app/diagram-control/src/main.cpp)の`receive()`→`handle()`／`status()`、[uroa_protocol.cpp](../../../../esp32/lib/protocol/src/uroa_protocol.cpp)の`command()`／`valid()`／`status()`。 | 操作と実パケットの対応、引数の符号・単位変換、復号・応答作成を生成する。ACK待ち・接続世代・有効CH・VMやサーボの処理本体を残す。 |
+| 通常指令・Status（サーボ、STREAM、PING、INFO、VM開始・停止） | `.proto`の`CommandPacket`・`StatusPacket`と既存Protocol。APIと実パケットの対応は手書き。 | [control-connection.ts](../../../diagram/ts/ble-wifi/control-connection.ts)の`send()`／`receive()`、[device-connection.ts](../../../diagram/ts/ble-wifi/device-connection.ts)の`rpc`・`hardwareStatus()`・サーボ操作。 | [main.cpp](../../../../../esp32/app/diagram-control/src/main.cpp)の`receive()`→`handle()`／`status()`、[uroa_protocol.cpp](../../../../../esp32/lib/protocol/src/uroa_protocol.cpp)の`command()`／`valid()`／`status()`。 | 操作と実パケットの対応、引数の符号・単位変換、復号・応答作成を生成する。ACK待ち・接続世代・有効CH・VMやサーボの処理本体を残す。 |
 | DeviceInfo | [device-telemetry.ts](../../../diagram/ts/ble-wifi/device-telemetry.ts)の説明とブロック側の`writeDeviceInfo()`。共通APIの`device.register`は図からの登録操作であり、一覧の通信型そのものではない。 | `DeviceConnection.sendDeviceInfo()`、[servo.ts](../../../diagram/ts/hardware/servo.ts)・[imu.ts](../../../diagram/ts/hardware/imu.ts)・[ultrasonic.ts](../../../diagram/ts/hardware/ultrasonic.ts)・[block.ts](../../../diagram/ts/block.ts)のレコード書込み。 | mainの`receiveDeviceInfo()`／`handleDeviceInfo()`。 | 種別ごとの可変長レコードと一覧の読み書きを生成する。図からの収集順・ブロック参照・全件受理後の置換とSTREAM再要求を維持する。 |
-| センサー通知 | `.proto`の`TelemetryHeader`・`ImuRecord`・`DistanceRecord`はあるが、混在通知全体の生成は未接続。 | `parseDeviceTelemetry()`→`DeviceConnection.sampleChanged()`→IMU／距離ブロックの`readStatus()`。 | mainの`publishDeviceTelemetry()`→`Protocol::deviceTelemetry()`→[ControlTransport](../../../../esp32/app/diagram-control/src/control_transport.cpp)の通知配送。 | ヘッダー・レコードの読み書きと種別分岐を生成する。登録順の照合、計測、物理量・ポートへの反映を分けて残す。 |
-| プログラムの一括転送とResult | [bytecode-transfer.ts](../../../diagram/ts/ble-wifi/bytecode-transfer.ts)の`uploadBytecode()`が中心契約。`.proto`には上位のUpload要求があるが、転送フレームと最終結果の実形式は未定義。 | `ControlConnection.sendBytecode()`、`uploadBytecode()`、経路別の`openBytecode()`。 | [bytecode_receiver.cpp](../../../../esp32/app/diagram-control/src/bytecode_receiver.cpp)の`enqueue()`／`adopt()`／`publishResult()`とmainの検証後開始。 | フレーム・一括本体ヘッダー・PC列・結果の読み書きを生成する。分割手順・進捗・CRCの共通処理と、バイトコード／PCの意味検証・RAM所有・開始条件を区別して残す。バイトコード命令形式自体の生成し直しは対象外。 |
-| デバッグの一覧設定・継続／ステップ・ACK | [debug-protocol.ts](../../../diagram/ts/ble-wifi/debug-protocol.ts)の`PythonDebugTransport`。 | `sendPcList()`／`request()`／`execute()`。 | [bytecode_debugger.cpp](../../../../esp32/app/diagram-control/src/bytecode_debugger.cpp)の`handle()`／`reply()`。 | 操作ごとの引数と結果の読み書きを生成する。PC検証、停止ID・所有コードの照合、ステップ実行を機能側に残す。 |
+| センサー通知 | `.proto`の`TelemetryHeader`・`ImuRecord`・`DistanceRecord`はあるが、混在通知全体の生成は未接続。 | `parseDeviceTelemetry()`→`DeviceConnection.sampleChanged()`→IMU／距離ブロックの`readStatus()`。 | mainの`publishDeviceTelemetry()`→`Protocol::deviceTelemetry()`→ControlTransport（旧資料: `../../../../../esp32/app/diagram-control/src/control_transport.cpp`）の通知配送。 | ヘッダー・レコードの読み書きと種別分岐を生成する。登録順の照合、計測、物理量・ポートへの反映を分けて残す。 |
+| プログラムの一括転送とResult | [bytecode-transfer.ts](../../../diagram/ts/ble-wifi/bytecode-transfer.ts)の`uploadBytecode()`が中心契約。`.proto`には上位のUpload要求があるが、転送フレームと最終結果の実形式は未定義。 | `ControlConnection.sendBytecode()`、`uploadBytecode()`、経路別の`openBytecode()`。 | bytecode_receiver.cpp（旧資料: `../../../../../esp32/app/diagram-control/src/bytecode_receiver.cpp`）の`enqueue()`／`adopt()`／`publishResult()`とmainの検証後開始。 | フレーム・一括本体ヘッダー・PC列・結果の読み書きを生成する。分割手順・進捗・CRCの共通処理と、バイトコード／PCの意味検証・RAM所有・開始条件を区別して残す。バイトコード命令形式自体の生成し直しは対象外。 |
+| デバッグの一覧設定・継続／ステップ・ACK | [debug-protocol.ts](../../../diagram/ts/ble-wifi/debug-protocol.ts)の`PythonDebugTransport`。 | `sendPcList()`／`request()`／`execute()`。 | bytecode_debugger.cpp（旧資料: `../../../../../esp32/app/diagram-control/src/bytecode_debugger.cpp`）の`handle()`／`reply()`。 | 操作ごとの引数と結果の読み書きを生成する。PC検証、停止ID・所有コードの照合、ステップ実行を機能側に残す。 |
 | デバッグEvent | 同ファイルの`parseEvent()`。共通APIの`debug.state`は復号後の通知であり、実Eventの定義ではない。 | `parseEvent()`と状態監視、DeviceConnectionのデバッグ購読。 | `BytecodeDebugger::publishState()`、BLEのEvent Read／NotifyとWi-FiのEvent読出し。 | 状態によって異なるEventの解釈と書込みを生成する。実行状態・進捗の取得と公開タイミングは機能側に残す。 |
-| Snapshot・選択チャンク | 同ファイルの`decodeSnapshot()`とVMの直列化処理。`.proto`の`Snapshot`は既存ホスト型の参照だけ。 | `PythonDebugTransport.download()`／`decodeSnapshot()`。 | Debuggerの選択処理に加え、[bytecode_vm.cpp](../../../../esp32/app/diagram-control/src/bytecode_vm.cpp)の`snapshotValue()`／`BytecodeVM::copyDebugSnapshot()`が生成元。 | Snapshotのヘッダー・値スロット・文字列・選択データの読み書きを生成する。Paused中の値取得・文字列の列挙・VM／GC参照の寿命は残す。VM内部のアドレスや本体参照の直接転送へ変えない。 |
-| Python RPCの公開定義登録 | [rpc-protocol.ts](../../../diagram/ts/ble-wifi/rpc-protocol.ts)の登録形式と、[remote.ts](../../../diagram/ts/python/remote.ts)の公開定義生成。 | `encodeRpcConfiguration()`／`RpcTransport.configure()`、[remote-session.ts](../../../diagram/ts/python/remote-session.ts)からの登録。 | [bytecode_rpc.cpp](../../../../esp32/app/diagram-control/src/bytecode_rpc.cpp)の`configure()`／`handle()`／`result()`。 | 登録表・転送フレーム・Resultの読み書きを生成する。Pythonからの公開署名抽出、API指紋の照合、動的nativeへの結合は維持する。 |
+| Snapshot・選択チャンク | 同ファイルの`decodeSnapshot()`とVMの直列化処理。`.proto`の`Snapshot`は既存ホスト型の参照だけ。 | `PythonDebugTransport.download()`／`decodeSnapshot()`。 | Debuggerの選択処理に加え、[bytecode_vm.cpp](../../../../../esp32/lib/vm/src/bytecode_vm.cpp)の`snapshotValue()`／`BytecodeVM::copyDebugSnapshot()`が生成元。 | Snapshotのヘッダー・値スロット・文字列・選択データの読み書きを生成する。Paused中の値取得・文字列の列挙・VM／GC参照の寿命は残す。VM内部のアドレスや本体参照の直接転送へ変えない。 |
+| Python RPCの公開定義登録 | [rpc-protocol.ts](../../../diagram/ts/ble-wifi/rpc-protocol.ts)の登録形式と、[remote.ts](../../../diagram/ts/python/remote.ts)の公開定義生成。 | `encodeRpcConfiguration()`／`RpcTransport.configure()`、[remote-session.ts](../../../diagram/ts/python/remote-session.ts)からの登録。 | bytecode_rpc.cpp（旧資料: `../../../../../esp32/app/diagram-control/src/bytecode_rpc.cpp`）の`configure()`／`handle()`／`result()`。 | 登録表・転送フレーム・Resultの読み書きを生成する。Pythonからの公開署名抽出、API指紋の照合、動的nativeへの結合は維持する。 |
 | Python RPCの要求・Worker受付確認 | 同ファイルのEvent／ACK。`.proto`の`RemoteRequest`は既存型への参照であり、Eventの実形式を表さない。 | `RpcTransport.read()`／`acknowledge()`、`RemoteBleSession.deliver()`→Worker受付。 | `BytecodeRpc::invoke()`→要求キュー、`publish()`／`handle()`／`result()`。 | 要求・受付確認の符号化・復号・配送を生成する。要求キュー・nonce・要求IDとWorker寿命は残す。メソッドの戻り値やFuture配送は、まだ追加しない。 |
-| BLE経由のWi-Fi設定・検索・設定結果 | [robot-wifi.ts](../../../diagram/ts/ble-wifi/robot-wifi.ts)の`BLEWifiSetup`とESP32の設定処理。`.proto`のEndpoint等はホスト型の参照。 | `request()`／`info()`／`scan()`／`configure()`、Wi-Fi画面からの共通API呼出し。 | [uroa_ble.cpp](../../../../esp32/lib/ble/src/uroa_ble.cpp)の`Configuration::onWrite()`／`onRead()`→[uroa_wifi.cpp](../../../../esp32/lib/wifi/src/uroa_wifi.cpp)の`configure()`。 | 分割設定フレームとJSONの要求・結果型、操作名の対応を生成する。ペアリング認証・資格情報の寿命・Wi-Fiタスク・NVS操作を残す。 |
+| BLE経由のWi-Fi設定・検索・設定結果 | [robot-wifi.ts](../../../diagram/ts/ble-wifi/robot-wifi.ts)の`BLEWifiSetup`とESP32の設定処理。`.proto`のEndpoint等はホスト型の参照。 | `request()`／`info()`／`scan()`／`configure()`、Wi-Fi画面からの共通API呼出し。 | [uroa_ble.cpp](../../../../../esp32/lib/ble/src/uroa_ble.cpp)の`Configuration::onWrite()`／`onRead()`→[uroa_wifi.cpp](../../../../../esp32/lib/wifi/src/uroa_wifi.cpp)の`configure()`。 | 分割設定フレームとJSONの要求・結果型、操作名の対応を生成する。ペアリング認証・資格情報の寿命・Wi-Fiタスク・NVS操作を残す。 |
 | Wi-Fi認証・制御権・HTTP／WebSocketの外側の形式 | `RobotWifi`と`WifiNetwork`。既存バイト列の16進表現・署名付き要求／応答等の扱いは手書き。 | `json()`／`connectSocket()`／`writeControl()`／`receive()`／`poll()`／`readControlValue()`。 | `claimReply()`／`dispatchControl()`／`controlHTTP()`／`controlValueHTTP()`／`eventsHTTP()`／`socketEvent()`。 | JSONの型・窓口・応答種別とその対応付けを生成する。HMAC、counter、認証済み接続の照合、CORS、制御権の取得・解除は共通経路側に残す。署名対象の表現を生成時に勝手に変えない。 |
-| JPEG取得 | `RobotWifi.image()`とカメラ用HTTP。`.proto`の`Image`はBlobへの参照。 | `camera.capture`→`image()`→[camera-feed.ts](../../../diagram/ts/camera/camera-feed.ts)の共有取得。 | `WifiNetwork::imageHTTP()`→[network.cpp](../../../../esp32/app/diagram-control/src/network.cpp)の接続→[camera.cpp](../../../../esp32/app/diagram-control/src/camera.cpp)の`cameraServe()`。 | 取得メソッド・窓口・応答の型の接続を生成する。JPEG本体は既存の生データを維持し、認証、画像フレームの取得・返却とBlobの共有寿命を残す。 |
+| JPEG取得 | `RobotWifi.image()`とカメラ用HTTP。`.proto`の`Image`はBlobへの参照。 | `camera.capture`→`image()`→[camera-feed.ts](../../../diagram/ts/camera/camera-feed.ts)の共有取得。 | `WifiNetwork::imageHTTP()`→network.cpp（旧資料: `../../../../../esp32/app/diagram-control/src/network.cpp`）の接続→[camera.cpp](../../../../../esp32/lib/camera/src/camera.cpp)の`cameraServe()`。 | 取得メソッド・窓口・応答の型の接続を生成する。JPEG本体は既存の生データを維持し、認証、画像フレームの取得・返却とBlobの共有寿命を残す。 |
 
 `connection.connect`／`disconnect`、Wi-Fi画面の開閉、ローカル状態購読・センサーブロックの保持は、機器へ同名RPCを送る操作ではない。`.proto`のローカル操作として扱い、ESP32側の要求振分けや通信パケットを不要に生成しない。ブラウザWorker内のABI、Pythonの解析・VM命令形式、外部AIサービスとの通信、UARTログは本生成化の通信置換対象から除外する。
 
@@ -249,7 +249,7 @@ Pythonソースから抽出する公開オブジェクト・メソッドの登�
 
 #### 生成化2の実施記録（2026-11-28）
 
-生成化2完了時点の記録：Command／Statusのcodec生成・呼出し置換と両側ビルドを完了。当時は生成化3〜6とPython RPCの第4段階以降が未着手。仕様の正本は[device.proto](../../../diagram/rpc/device.proto)と[Protocol](../../../../esp32/lib/protocol/include/uroa_protocol.h)等のソースコメントを参照する。
+生成化2完了時点の記録：Command／Statusのcodec生成・呼出し置換と両側ビルドを完了。当時は生成化3〜6とPython RPCの第4段階以降が未着手。仕様の正本は[device.proto](../../../diagram/rpc/device.proto)と[Protocol](../../../../../esp32/lib/protocol/include/uroa_protocol.h)等のソースコメントを参照する。
 
 [生成器](../../../diagram/rpc/generate.mjs)に方向指定と通常形式の検査条件を追加し、ブラウザのCommand符号化・Status復号、ESP32のCommand復号・形式検査と既存のStatus符号化へ接続した。Statusは復号した値を機器接続へ渡し、生バイトの二重読出しを削除した。旧手書きの汎用codecを削除し、未使用だったC++のCommand・IMU・距離の符号化関数も生成対象から除いた。Telemetryヘッダーの既存の生成符号化は維持する。
 
@@ -266,7 +266,7 @@ TSの型・メタデータとcodecは別の生成ファイルにし、共通エ�
 
 手書きの値には維持するUI・機能本体・共通ランタイムを含む。今回の−80行はコメント・空行を含む差分であり、80行すべてが通信の実行文という意味ではない。定義・生成器・生成物を含む総行数は増えたが、Command／Statusのフィールド読み書き・通常形式検査を手書きで重複保守する箇所を置き換えた。
 
-5種類の既存配置について長さ・位置・整数幅・符号の静的な一致を確認した。生成物の両リポジトリー照合、Webの`npm.cmd run verify`とESP32の現在のdefault_envsビルドを実施した。実行結果とコマンドは[Webの検証記録](../../build-and-test.md)・[ESP32の検証記録](../../../../esp32/docs/build-and-test.md)へ記載する。従来の指定に従いテストを作成・実行しておらず、codecの実行比較、ブラウザ・BLE／Wi-Fi・実機確認とUploadは未実施。
+5種類の既存配置について長さ・位置・整数幅・符号の静的な一致を確認した。生成物の両リポジトリー照合、Webの`npm.cmd run verify`とESP32の現在のdefault_envsビルドを実施した。実行結果とコマンドは[Webの検証記録](../../build-and-test.md)・[ESP32の検証記録](../../../../../esp32/docs/build-and-test.md)へ記載する。従来の指定に従いテストを作成・実行しておらず、codecの実行比較、ブラウザ・BLE／Wi-Fi・実機確認とUploadは未実施。
 
 #### 生成化3の実施記録（2026-11-28）
 
@@ -289,13 +289,13 @@ TSの型・メタデータとcodecは別の生成ファイルにし、共通エ�
 
 手書きは生成化1の基準から累計130行減少した。コメント・空行や維持するUI／機能本体も含む集計であり、通信の実行文だけの削減数ではない。定義・生成器・生成物を含む総行数は増えている。新しい通常指令のwire対応とStatus結果の処理は生成元から生成でき、操作ごとの送信コードをTypeScriptへ別途書く構成を除いた。
 
-両リポジトリーの生成物照合、既存5配置の長さ・位置・整数幅・符号の静的照合、Webの型・公開ビルド・成果物確認とESP32の現在のdefault_envsビルドに成功した。C++の振分け・機能本体は変更せず、番号・指紋等の生成物を更新した。実行コマンドと結果は[Webの検証記録](../../build-and-test.md)・[ESP32の検証記録](../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ・BLE／Wi-Fi・Upload・実機確認は行っていない。
+両リポジトリーの生成物照合、既存5配置の長さ・位置・整数幅・符号の静的照合、Webの型・公開ビルド・成果物確認とESP32の現在のdefault_envsビルドに成功した。C++の振分け・機能本体は変更せず、番号・指紋等の生成物を更新した。実行コマンドと結果は[Webの検証記録](../../build-and-test.md)・[ESP32の検証記録](../../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ・BLE／Wi-Fi・Upload・実機確認は行っていない。
 
 #### 生成化4の実施記録（2026-11-28）
 
-生成化4完了時点の記録：通常指令サーバーの受理・型付き振分け・応答生成を既存の受信経路へ接続し、両側ビルドを完了。当時は生成化5・6とPython RPCの第4段階以降が未着手。仕様の正本は[device.proto](../../../diagram/rpc/device.proto)、[main.cpp](../../../../esp32/app/diagram-control/src/main.cpp)、[呼出しコンテキスト](../../../../esp32/app/diagram-control/include/control_session.h)等のソースコメントを参照する。
+生成化4完了時点の記録：通常指令サーバーの受理・型付き振分け・応答生成を既存の受信経路へ接続し、両側ビルドを完了。当時は生成化5・6とPython RPCの第4段階以降が未着手。仕様の正本は[device.proto](../../../diagram/rpc/device.proto)、[main.cpp](../../../../../esp32/app/diagram-control/src/main.cpp)、呼出しコンテキスト（旧資料: `../../../../../esp32/app/diagram-control/include/control_session.h`）等のソースコメントを参照する。
 
-既存11 opcodeのサーバー対応を生成元へ揃え、[control_rpc.generated.h](../../../../esp32/app/diagram-control/include/control_rpc.generated.h)・[control_rpc.generated.cpp](../../../../esp32/app/diagram-control/src/control_rpc.generated.cpp)を追加した。クライアントの既定値と受信の受理条件を分け、受理検査・単位／符号変換・機能ハンドラーの選択・応答CH・I/O自発通知とStatusの作成を生成する。通常形式が有効な指令でheartbeatを更新する時点も、細部検査より前に保った。
+既存11 opcodeのサーバー対応を生成元へ揃え、[control_rpc.generated.h](../../../../../esp32/lib/services/include/control_rpc.generated.h)・[control_rpc.generated.cpp](../../../../../esp32/lib/services/src/control_rpc.generated.cpp)を追加した。クライアントの既定値と受信の受理条件を分け、受理検査・単位／符号変換・機能ハンドラーの選択・応答CH・I/O自発通知とStatusの作成を生成する。通常形式が有効な指令でheartbeatを更新する時点も、細部検査より前に保った。
 
 main.cppの手書きopcode分岐と操作ごとのStatus作成を削除し、Servo／Program／Controlの型付き機能サービスと共有の状態取得・配送窓口を登録した。機器・VM・STREAMの処理本体、ドライバー結果の対応、制御権・停止優先の確認は機能側へ残した。サービス表は必須の関数参照で未登録をコンパイル時に拒否し、静的に保持する。動的確保・新しいキューを追加していない。受信コールバックは復号・コピーまでとし、機器処理はloop()だけで呼ぶ。優先STOPの受理条件・キュー破棄・VM停止順と接続世代の照合は既存経路を維持する。
 
@@ -312,7 +312,7 @@ main.cppの手書きopcode分岐と操作ごとのStatus作成を削除し、Ser
 
 今回は型付きの機能本体・共有状態取得・コンテキストの分離と、その説明コメントにより手書きの物理行数が増えた。opcodeごとの受理・フィールド変換・応答作成は生成側へ置換した。手書きの集計は生成化1から累計62行減だが、UI・機能本体・コメントを含むため通信の実行文だけの削減数ではない。全体の削減確認は生成化6で扱う。
 
-生成物7ファイルの照合、既存5配置の長さ・位置・整数幅・符号の静的照合、Webの型・公開ビルド・成果物確認、ESP32の現在のdefault_envsビルドに成功した。受理条件と応答CH、優先STOP、VM開始・停止の確認順、StatusとI/O自発通知の順序を旧ソースと静的に照合した。コマンドと結果は[Webの検証記録](../../build-and-test.md)・[ESP32の検証記録](../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ・BLE／Wi-Fi・Upload・実機確認は行っていない。
+生成物7ファイルの照合、既存5配置の長さ・位置・整数幅・符号の静的照合、Webの型・公開ビルド・成果物確認、ESP32の現在のdefault_envsビルドに成功した。受理条件と応答CH、優先STOP、VM開始・停止の確認順、StatusとI/O自発通知の順序を旧ソースと静的に照合した。コマンドと結果は[Webの検証記録](../../build-and-test.md)・[ESP32の検証記録](../../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ・BLE／Wi-Fi・Upload・実機確認は行っていない。
 
 #### 生成化5の実施記録（2026-11-28）
 
@@ -329,7 +329,7 @@ main.cppの手書きopcode分岐と操作ごとのStatus作成を削除し、Ser
 
 [wire-generator.mjs](../../../diagram/rpc/wire-generator.mjs)・[records-generator.mjs](../../../diagram/rpc/records-generator.mjs)・[json-generator.mjs](../../../diagram/rpc/json-generator.mjs)を追加し、TSのwire／JSONとC++のwire／JSONを既存の生成コマンドへ統合した。通常指令を含む生成物は13ファイル。手書きのフィールド別バイト処理、機器別の長さ判定と通知組立て、HTTP経路一覧・振分け・転送窓口の重複を置き換えた。BLEの初期応答とMTU通知、GATT UUIDも生成定義へ接続した。
 
-[wire-transfer.ts](../../../diagram/ts/ble-wifi/wire-transfer.ts)で、コード・PC一覧・RPC設定・BLE Wi-Fi設定の順次分割を共有した。生成した固定領域codecへ可変長本体の借用ビューを渡し、送信用の最終フレームで結合する。可変長全体の所有・CRC・最終ACK・状態遷移は各転送処理へ残し、Snapshotやコード本体を別形式へ変換していない。共通VMが同じSnapshot codecを使うため、ブラウザ用ビルドにも生成C++を加えた。
+wire-transfer.ts（旧資料: `../../../diagram/ts/ble-wifi/wire-transfer.ts`）で、コード・PC一覧・RPC設定・BLE Wi-Fi設定の順次分割を共有した。生成した固定領域codecへ可変長本体の借用ビューを渡し、送信用の最終フレームで結合する。可変長全体の所有・CRC・最終ACK・状態遷移は各転送処理へ残し、Snapshotやコード本体を別形式へ変換していない。共通VMが同じSnapshot codecを使うため、ブラウザ用ビルドにも生成C++を加えた。
 
 生成化1の基準JSONは変更せず、同じファイル分類に新規ファイルを加えて集計した。物理行数はコメント・空行を含み、機能本体・UIも含むため通信の実行文だけの削減数ではない。
 
@@ -342,7 +342,7 @@ main.cppの手書きopcode分岐と操作ごとのStatus作成を削除し、Ser
 
 手書き保守対象は生成化1の11,317行から累計227行減少した。新しい共有分割処理をmanual_sharedへ加えた。今回の内訳はmanual_shared=275行、manual_protocol_mixed=2,293行、manual_transport_mixed=3,180行、manual_feature_mixed=5,342行。基準のsupport_only 6ファイル・4,624行は小計から除外し、基準外のbrowser/build.pyの変更と文書もこの比較へ含めない。新しい固定領域codecは読み書きを広く生成しているため生成物と総行数は増加した。不要な生成方向・残る配置定数や旧ヘルパーの整理と最終削減確認は生成化6で行う。
 
-生成物13ファイルの照合、既存5配置の長さ・位置・整数幅・符号の静的一致、Emscripten 4.0.23によるブラウザVM再ビルド、Webの型・公開ビルド・成果物確認、ESP32の現在のdefault_envsだけのビルドが成功した。既存の認証・署名対象・HTTPとWSのcounter型、分割順序・CRC・検証後開始・Worker受付ACK・JPEGの生配送をソース差分で確認した。コマンド・結果は[Webの記録](../../build-and-test.md)・[ESP32の記録](../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ操作、実BLE／Wi-Fi・JPEG・Upload・実機確認は行っていない。
+生成物13ファイルの照合、既存5配置の長さ・位置・整数幅・符号の静的一致、Emscripten 4.0.23によるブラウザVM再ビルド、Webの型・公開ビルド・成果物確認、ESP32の現在のdefault_envsだけのビルドが成功した。既存の認証・署名対象・HTTPとWSのcounter型、分割順序・CRC・検証後開始・Worker受付ACK・JPEGの生配送をソース差分で確認した。コマンド・結果は[Webの記録](../../build-and-test.md)・[ESP32の記録](../../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ操作、実BLE／Wi-Fi・JPEG・Upload・実機確認は行っていない。
 
 #### 生成化6の実施記録（2026-11-28）
 
@@ -382,7 +382,7 @@ main.cppの手書きopcode分岐と操作ごとのStatus作成を削除し、Ser
 
 生成対象外として残る内容・通信処理も区別する。コード転送の本体に入るVMイメージの命令・関数／型／文字列表は、bytecode.ts・bytecode_format.cpp等の既存ABI定義と検証を維持した。Snapshot値タグの意味、フレーム／GC参照と文字列の列挙はVMとデバッガーの機能処理である。HTTP認証ヘッダーとHMAC文字列の構築／検証も、JSONフィールドcodecと別の認証処理として残した。JPEG本体は生データのままで、JSON／Protobuf化を行っていない。通信に関係するソースすべてを.protoから生成したとは扱わない。
 
-生成物13ファイルの照合に成功した。生成化5の既存5配置と拡張34配置を現在の.protoと静的に比較し、重複分も含む39配置の全長・フィールド位置・整数幅・符号が一致した。公開32操作／購読と内部STREAM、通常の受理条件、優先STOP・接続世代・CRC・Worker受付ACKの意味は維持する。Emscripten 4.0.23による共通VM再ビルド、Webの型・公開ビルド・成果物確認、現在のdefault_envsだけのESP32ビルドが成功した。手順・結果は[Webの記録](../../build-and-test.md)・[ESP32の記録](../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、codecの実行比較、ブラウザ・実BLE／Wi-Fi・JPEG・Upload・実機確認は未実施。
+生成物13ファイルの照合に成功した。生成化5の既存5配置と拡張34配置を現在の.protoと静的に比較し、重複分も含む39配置の全長・フィールド位置・整数幅・符号が一致した。公開32操作／購読と内部STREAM、通常の受理条件、優先STOP・接続世代・CRC・Worker受付ACKの意味は維持する。Emscripten 4.0.23による共通VM再ビルド、Webの型・公開ビルド・成果物確認、現在のdefault_envsだけのESP32ビルドが成功した。手順・結果は[Webの記録](../../build-and-test.md)・[ESP32の記録](../../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、codecの実行比較、ブラウザ・実BLE／Wi-Fi・JPEG・Upload・実機確認は未実施。
 
 ## 4. 段階別計画
 
@@ -453,11 +453,11 @@ main.cppの手書きopcode分岐と操作ごとのStatus作成を削除し、Ser
 
 完了条件：ブラウザ側の準備・受付・終了が別の状態として表現され、登録外メソッド・不正引数を拒否できる実装が揃う。メソッド終了後も次の要求を受け付ける構造となる。ブラウザ上の実行確認は別途記録する。
 
-実施内容：共通VMへブラウザ専用の外部呼出し・RETでの停止・結果取得・要求間GCを追加した。Remoteは大域変数を根として保持し、ホストは本体のポインターを保持しない。[browser-runtime.ts](../../../diagram/ts/python/browser-runtime.ts)の`BrowserRemoteRuntime`と[Worker](../../../diagram/ts/python/browser-vm-worker.ts)へ準備・受付・結果・失敗・停止を接続した。スカラーの範囲・上限・メッセージは[browser-abi.ts](../../../diagram/ts/python/browser-abi.ts)、C接続は[browser/host.cpp](../../../../esp32/app/diagram-control/browser/host.cpp)の仕様コメントを参照する。
+実施内容：共通VMへブラウザ専用の外部呼出し・RETでの停止・結果取得・要求間GCを追加した。Remoteは大域変数を根として保持し、ホストは本体のポインターを保持しない。[browser-runtime.ts](../../../diagram/ts/python/browser-runtime.ts)の`BrowserRemoteRuntime`と[Worker](../../../diagram/ts/python/browser-vm-worker.ts)へ準備・受付・結果・失敗・停止を接続した。スカラーの範囲・上限・メッセージは[browser-abi.ts](../../../diagram/ts/python/browser-abi.ts)、C接続は[browser/host.cpp](../../../../../esp32/app/diagram-control/browser/host.cpp)の仕様コメントを参照する。
 
 専用Runtimeは第1段階の生成物からブラウザ側だけを起動する。通常のブラウザ単独実行は従来どおり終了時に破棄する。ESP32配送・Future更新・2ソースUIは第3段階以降で、同期C計算中の停止はその復帰後に処理する。
 
-検証：Emscripten 4.0.23でVMのJS／Wasmと`assets.json`を再生成した。Webの`npm.cmd run verify`と、現在の`default_envs`（`supermini_esp32s3`）だけのPlatformIOビルドが成功。テスト・ブラウザの受付／連続呼出し／状態保持／GC／Stopの実行試験、BLE／Wi-Fi通信、Upload、実機確認は行っていない。詳細は[Web側の記録](../../build-and-test.md)と[ESP32側の記録](../../../../esp32/docs/build-and-test.md)を参照する。
+検証：Emscripten 4.0.23でVMのJS／Wasmと`assets.json`を再生成した。Webの`npm.cmd run verify`と、現在の`default_envs`（`supermini_esp32s3`）だけのPlatformIOビルドが成功。テスト・ブラウザの受付／連続呼出し／状態保持／GC／Stopの実行試験、BLE／Wi-Fi通信、Upload、実機確認は行っていない。詳細は[Web側の記録](../../build-and-test.md)と[ESP32側の記録](../../../../../esp32/docs/build-and-test.md)を参照する。
 
 ### 第3段階：BLEで戻り値なしのRPCを通す
 
@@ -486,7 +486,7 @@ main.cppの手書きopcode分岐と操作ごとのStatus作成を削除し、Ser
 3. 対応ファームウェアのESP32へBLE接続し、ESP32側のCheck、Startを手動で操作する。ブラウザ側の出力欄へ受信値を表示する実装となっている。
 4. 終了時はどちらかのStopで一組を停止する。実行中の接続・要求・Workerは保存せず、再読込や再接続で自動再開しない。
 
-検証記録：[Web側](../../build-and-test.md)と[ESP32側](../../../../esp32/docs/build-and-test.md)を参照する。第4段階のFuture更新へは進めない。Plotly.js・Three.js連携はRPC完了後とする。
+検証記録：[Web側](../../build-and-test.md)と[ESP32側](../../../../../esp32/docs/build-and-test.md)を参照する。第4段階のFuture更新へは進めない。Plotly.js・Three.js連携はRPC完了後とする。
 
 ### 第4段階：共通RPC実行基盤とFutureによるスカラー結果の取得
 
@@ -561,13 +561,13 @@ main.cppの手書きopcode分岐と操作ごとのStatus作成を削除し、Ser
 
 今回の総量は105行減少したが、生成化1の8,191行より多い。これは冗長な処理の削除の効果であり、転送手順の生成化が完了したことや、当初の総量削減目標を達成したことを意味しない。
 
-生成物13ファイルの照合、Webの型・公開ビルド・成果物確認、現在の`default_envs`のESP32ビルド、Emscripten 4.0.23によるブラウザVM再ビルドに成功した。詳細は[Webの記録](../../build-and-test.md)と[ESP32の記録](../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ操作、実BLE／Wi-Fi・Upload・実機確認は行っていない。
+生成物13ファイルの照合、Webの型・公開ビルド・成果物確認、現在の`default_envs`のESP32ビルド、Emscripten 4.0.23によるブラウザVM再ビルドに成功した。詳細は[Webの記録](../../build-and-test.md)と[ESP32の記録](../../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ操作、実BLE／Wi-Fi・Upload・実機確認は行っていない。
 
 初回改善時点の残作業（後述の継続作業で対応）：コード／PC転送のBEGIN・DATA・COMMITと結果待ち、受信側の受付・蓄積・確定通知を小さな共通手順と生成した接続へ置き換える。動的署名の型情報は必要であり、ハッシュによるAPI選択も現在は残っている。ハッシュの計算・送信・再照合を同一生成結果と実行セッションの所有へ置き換える作業は4-Bで行う。4-A全体が完了するまで4-B・Future・配列対応へ進めない。
 
 ##### 4-A継続作業の実施記録（2026-11-29）
 
-`.proto`の`upload`宣言からコード・行PC・ステップPCの接続表を両側へ生成した。[wire-transfer.ts](../../../diagram/ts/ble-wifi/wire-transfer.ts)がBEGIN／DATA／COMMITと受付数の確認・中断・結果Readの待機を共有する。ESP32は[WireUpload](../../../../esp32/app/diagram-control/include/wire_upload.h)へ領域確保・位置と残容量の確認・コピー・COMMITの封印を集約した。旧送信ループと個別の蓄積処理を置換し、不要になったDebug Begin/Dataの復号と一覧body生成も削除した。通信の版・バイト配置は今回変更していない。仕様の正本は[wire.proto](../../../diagram/rpc/wire.proto)と担当ソースコメントを参照する。
+`.proto`の`upload`宣言からコード・行PC・ステップPCの接続表を両側へ生成した。wire-transfer.ts（旧資料: `../../../diagram/ts/ble-wifi/wire-transfer.ts`）がBEGIN／DATA／COMMITと受付数の確認・中断・結果Readの待機を共有する。ESP32はWireUpload（旧資料: `../../../../../esp32/app/diagram-control/include/wire_upload.h`）へ領域確保・位置と残容量の確認・コピー・COMMITの封印を集約した。旧送信ループと個別の蓄積処理を置換し、不要になったDebug Begin/Dataの復号と一覧body生成も削除した。通信の版・バイト配置は今回変更していない。仕様の正本は[wire.proto](../../../diagram/rpc/wire.proto)と担当ソースコメントを参照する。
 
 ブラウザの詳細な型表・関数表・文字列／UTF-8検証を削除し、送信入口で長さ・対応版を一度確認する形にした。ESP32の採用前の詳細検証は維持する。PCの昇順・命令境界はCOMMIT時に一括して確認し、DATAごとの同じ検査を持たない。UI層・内部送信層の再検査とコード全体のコピーを削除し、共通入口が所有するスナップショットを内部で借用する。
 
@@ -595,7 +595,7 @@ main.cppの手書きopcode分岐と操作ごとのStatus作成を削除し、Ser
 
 共通ランタイムの増加126行（既存`wire-transfer.ts`の増加51行、新設ESP32ヘッダー15行・実装60行）は保守対象小計へ含めた。補助6ファイルは3,066行で変更なし。4-A着手前の生成化6と比べると、保守対象は7,232→7,068行、手書き総量は9,520→9,411行。ただし生成化1の8,191行を下回る目標は未達で、今回単独の総量減少も4行にとどまる。関数の削減だけを全体の削減として扱わない。
 
-生成物13ファイルの照合、Webの型・公開ビルド・成果物確認、現在のdefault_envsだけのESP32ビルド、Emscripten 4.0.23によるブラウザVM再ビルドに成功した。コマンド・結果は[Webの記録](../../build-and-test.md)と[ESP32の記録](../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ操作・実BLE／Wi-Fi・Upload・実機は未確認。
+生成物13ファイルの照合、Webの型・公開ビルド・成果物確認、現在のdefault_envsだけのESP32ビルド、Emscripten 4.0.23によるブラウザVM再ビルドに成功した。コマンド・結果は[Webの記録](../../build-and-test.md)と[ESP32の記録](../../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ操作・実BLE／Wi-Fi・Upload・実機は未確認。
 
 前回継続作業時点の残作業（次項で対応）：機能側にある転送ID／要求番号・プログラム世代と結果の対応、確定結果・ACKの作成、受信期限の接続を、生成した操作別の接続と短い共通処理へ整理する。メモリ／内容の所有、コード・PCの意味検証、VMの開始・再開と接続世代の照合は所有者に残す。この時点では4-Aを進行中として記録し、動的指紋・既存機器への展開の4-Bと整数Futureの4-Cには進めなかった。
 
@@ -620,7 +620,7 @@ ESP32の通常返信とBLEの初期Read値も、生成した返信生成関数�
 
 完了判定：コード・PC一覧は生成接続表から共通の段階送受信を使い、結果の対応・完了・確定値照合と返信の定数も生成した処理へ移した。機能側には、転送ID／要求番号の寿命・接続世代、状態の所有、コード・PC検証、VMの開始・再開、排他と型付き値の引渡しを残す。これらを無理に一つの汎用状態機械へまとめない。4-Aを実装・静的確認・ビルドまで完了とし、4-Bへ進める状態とする。実通信の完了を意味しない。
 
-生成物13ファイルの照合、Webの型・公開ビルド・成果物確認、現在のdefault_envsだけのESP32ビルド、Emscripten 4.0.23のブラウザVM再ビルドに成功した。既存TS 25配置・C++ 28配置は、今回の変更前と全長・フィールド位置が静的に一致した。コマンドと結果は[Webの記録](../../build-and-test.md)と[ESP32の記録](../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ・実BLE／Wi-Fi・Upload・実機確認は行っていない。4-B・整数Future・配列・Python RPCのWi-Fi配送は未着手。
+生成物13ファイルの照合、Webの型・公開ビルド・成果物確認、現在のdefault_envsだけのESP32ビルド、Emscripten 4.0.23のブラウザVM再ビルドに成功した。既存TS 25配置・C++ 28配置は、今回の変更前と全長・フィールド位置が静的に一致した。コマンドと結果は[Webの記録](../../build-and-test.md)と[ESP32の記録](../../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ・実BLE／Wi-Fi・Upload・実機確認は行っていない。4-B・整数Future・配列・Python RPCのWi-Fi配送は未着手。
 
 #### 4-B：機器・デバッグ・登録・通知を同じ生成方式へ接続する
 
@@ -664,7 +664,7 @@ Snapshot取得も既存の共通処理へ接続した。位置・長さとステ
 
 通知は共通層で全件復号・検証し、DeviceConnectionで登録件数・順序を全件照合してから各ブロックへ渡す。距離の未測定値は既存のsentinel宣言から生成処理で`undefined`へ変換する。ブロックはDataView・バイト位置・予約値の再解釈を持たない。IMUの物理量変換とポート反映は処理本体として残す。旧HTTP入口の距離入力には引き続き範囲検査が必要なため、検証済みのRPC通知を反映する入口と分け、同じ値を再検査しない。
 
-ESP32のmainには生成した登録値の一時配列を渡し、全件成功した場合だけ一覧を確定してSTREAMを停止する。失敗した一時出力は採用しない。機器ドライバー・計測周期・ARM・PWM・I2C処理は変更していない。既存通信の版・長さ・バイト位置と、登録だけでは機器を有効化しない境界は維持する。仕様の正本は生成元と[共通通知のコメント](../../../diagram/ts/ble-wifi/device-telemetry.ts)・[main.cpp](../../../../esp32/app/diagram-control/src/main.cpp)を参照する。
+ESP32のmainには生成した登録値の一時配列を渡し、全件成功した場合だけ一覧を確定してSTREAMを停止する。失敗した一時出力は採用しない。機器ドライバー・計測周期・ARM・PWM・I2C処理は変更していない。既存通信の版・長さ・バイト位置と、登録だけでは機器を有効化しない境界は維持する。仕様の正本は生成元と[共通通知のコメント](../../../diagram/ts/ble-wifi/device-telemetry.ts)・[main.cpp](../../../../../esp32/app/diagram-control/src/main.cpp)を参照する。
 
 コメント・空行・生成物を除く同一範囲の集計は次のとおり。基準JSONは変更していない。
 
@@ -680,13 +680,13 @@ ESP32のmainには生成した登録値の一時配列を渡し、全件成功�
 
 サーボ・IMU・距離の3ブロック全体は514→502行で、内訳はサーボ304→303、IMU109→101、距離101→98。ESP32のmain.cpp全体は750→723行、DeviceConnectionは888→878行、ControlConnectionは442→439行、共通通知は16→13行。生成器の増加39行を含めた総量の減少は9行であり、機能ファイルだけの減少を全体の減少として扱わない。補助のFunctionBlockは815→813行。機器ドライバーは従来どおり集計対象外で、今回は変更していない。
 
-13生成物の照合、既存TS 25配置・C++ 28配置の全長・フィールド位置の静的一致、Webの型・公開ビルド・成果物確認、現在のdefault_envsだけのESP32ビルド、Emscripten 4.0.23のブラウザVM再ビルドが成功した。手順と結果は[Webの記録](../../build-and-test.md)・[ESP32の記録](../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ操作・実BLE／Wi-Fi・Upload・実機確認は行っていない。
+13生成物の照合、既存TS 25配置・C++ 28配置の全長・フィールド位置の静的一致、Webの型・公開ビルド・成果物確認、現在のdefault_envsだけのESP32ビルド、Emscripten 4.0.23のブラウザVM再ビルドが成功した。手順と結果は[Webの記録](../../build-and-test.md)・[ESP32の記録](../../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ操作・実BLE／Wi-Fi・Upload・実機確認は行っていない。
 
 残作業：単発要求・Snapshot・Python RPC登録／要求／受付ACK、ESP32の操作別振分け、動的署名のハッシュ照合を同一生成結果と実行の所有へ置き換えること等を進める。機器固有のUI状態・入力・受付結果の接続も残りを調べて整理する。4-B全体と、生成化1の8,191行を下回る総量削減目標は未達であり、Future・配列・Python RPCのWi-Fi配送には進めていない。
 
 ##### 4-B継続：Python RPCの登録転送・Result／要求Eventの生成接続（2026-11-29）
 
-[wire.proto](../../../diagram/rpc/wire.proto)へ既存RPC登録の転送接続とResult／要求Eventの照合条件を宣言し、コード・PC一覧と同じ[共通段階転送](../../../diagram/ts/ble-wifi/wire-transfer.ts)・[WireUpload](../../../../esp32/app/diagram-control/include/wire_upload.h)へ接続した。[rpc-protocol.ts](../../../diagram/ts/ble-wifi/rpc-protocol.ts)の専用BEGIN／DATA／COMMIT、結果Read待ち、Eventのバイト復号後の個別照合を削除した。RPCの既存16ビットの全長・位置は生成した幅から扱い、DATA／COMMIT中の失敗・取消では既存ENDで部分受信を片付ける。動的公開定義のPython解析・登録レコードの意味検証は引き続き所有者が担当する。
+[wire.proto](../../../diagram/rpc/wire.proto)へ既存RPC登録の転送接続とResult／要求Eventの照合条件を宣言し、コード・PC一覧と同じ共通段階転送（旧資料: `../../../diagram/ts/ble-wifi/wire-transfer.ts`）・WireUpload（旧資料: `../../../../../esp32/app/diagram-control/include/wire_upload.h`）へ接続した。[rpc-protocol.ts](../../../diagram/ts/ble-wifi/rpc-protocol.ts)の専用BEGIN／DATA／COMMIT、結果Read待ち、Eventのバイト復号後の個別照合を削除した。RPCの既存16ビットの全長・位置は生成した幅から扱い、DATA／COMMIT中の失敗・取消では既存ENDで部分受信を片付ける。動的公開定義のPython解析・登録レコードの意味検証は引き続き所有者が担当する。
 
 ESP32は既存の固定登録バッファーを共通受信器へ渡し、追加の領域確保・全体コピーを行わない。Result・EventとBLE初期Read値は生成した返信関数から作り、受付／要求配送の期限・キュー上限も定義の生成値を参照する。接続世代・nonce・操作連番、loop()でのVM操作、整数の要求キューとWorker受付後だけのACKは維持した。動的指紋のハッシュ照合は今回削除しておらず、同じ生成結果と実行の所有へ結び付ける残作業として扱う。
 
@@ -704,7 +704,7 @@ ESP32は既存の固定登録バッファーを共通受信器へ渡し、追加
 
 `rpc-protocol.ts`は119→84行、`bytecode_rpc.h/.cpp`は計368→360行、BLE本体は334→332行。共通転送は61→70行、共通受信器はヘッダー・実装の計79→89行で、16ビット位置・固定領域借用への対応分が増えた。この増加と相殺するため、ESP32側の保守対象小計は減っていない。定義8行・生成器6行の増加も含めた総量減少は12行である。4-B着手前の9,439行からは21行減ったが、生成化1の8,191行を下回る全体目標は未達。
 
-13生成物の照合、継続利用するTS 23配置・C++ 25固定配置の全長・位置の静的一致、Webのverify、現在のdefault_envsだけのESP32ビルド、Emscripten 4.0.23のブラウザVM再ビルドが成功した。未使用になったTSの2本体用codecとC++の2復号codecを削除し、RPC BEGIN／DATAの生成元のフィールド配置は維持した。C++の固定配置の数には実行時接続表`UploadLayout`を含めない。Webの初回ビルドはVite変換中に異常終了したが再実行は成功した。詳細は[Webの記録](../../build-and-test.md)・[ESP32の記録](../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、バイト列の実行比較、ブラウザ操作・実BLE／Wi-Fi・Upload・実機確認は行っていない。
+13生成物の照合、継続利用するTS 23配置・C++ 25固定配置の全長・位置の静的一致、Webのverify、現在のdefault_envsだけのESP32ビルド、Emscripten 4.0.23のブラウザVM再ビルドが成功した。未使用になったTSの2本体用codecとC++の2復号codecを削除し、RPC BEGIN／DATAの生成元のフィールド配置は維持した。C++の固定配置の数には実行時接続表`UploadLayout`を含めない。Webの初回ビルドはVite変換中に異常終了したが再実行は成功した。詳細は[Webの記録](../../build-and-test.md)・[ESP32の記録](../../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、バイト列の実行比較、ブラウザ操作・実BLE／Wi-Fi・Upload・実機確認は行っていない。
 
 残作業：単発要求の作成・振分けと共通交換への接続、Snapshot取得、動的署名のハッシュ照合の置換、機器固有の入力・受付結果の接続等を進める。4-Bは進行中で、Future・配列・Python RPCのWi-Fi配送は未着手。
 
@@ -712,7 +712,7 @@ ESP32は既存の固定登録バッファーを共通受信器へ渡し、追加
 
 [remote.ts](../../../diagram/ts/python/remote.ts)の公開定義・動的APIのSHA-256生成、比較用正規化、以前の指紋を受け取る未使用引数と再照合を削除した。両解析・コード・登録表は同じ生成結果として保持し、[remote-session.ts](../../../diagram/ts/python/remote-session.ts)とPythonBlockの専用Startが順に登録・転送・開始する。ブラウザRuntime／Workerへ送っていた公開定義の指紋も削除した。Pythonメソッドの型付き署名・代理型・引数検査は維持する。
 
-[BytecodeRpc](../../../../esp32/app/diagram-control/src/bytecode_rpc.cpp)はイメージの動的指紋から表を選ぶ処理を削除し、有効な登録と同じ接続・世代の次のVM開始へRPC表を1回だけ結び付ける。登録途中・旧接続・使用済み登録・障害は拒否する。未登録の通常実行は基本表を使い、RPC登録中から通常実行へ戻す場合は先にStopする。Stop・切断で表と要求を破棄し、通常終了後の未ACK要求保持とWorker受付後だけのACKは維持した。
+BytecodeRpc（旧資料: `../../../../../esp32/app/diagram-control/src/bytecode_rpc.cpp`）はイメージの動的指紋から表を選ぶ処理を削除し、有効な登録と同じ接続・世代の次のVM開始へRPC表を1回だけ結び付ける。登録途中・旧接続・使用済み登録・障害は拒否する。未登録の通常実行は基本表を使い、RPC登録中から通常実行へ戻す場合は先にStopする。Stop・切断で表と要求を破棄し、通常終了後の未ACK要求保持とWorker受付後だけのACKは維持した。
 
 基本機器APIとの互換性は従来のバイトコード内の固定ABIとVMで確認する。登録転送へ基本API・動的API・公開定義の3指紋を送る処理を削除し、[wire.proto](../../../diagram/rpc/wire.proto)の登録ヘッダーを100→4バイト、固定登録領域の上限を420→324バイトへ短縮した。RPCのControl／Result／Event・登録表をversion 3へ更新したため、ブラウザとファームウェアを一緒に更新し、Pythonを再ビルド・送信する。旧版への自動切替は追加しない。通信の正本は[rpc-protocol.ts](../../../diagram/ts/ble-wifi/rpc-protocol.ts)のコメントを参照する。
 
@@ -730,11 +730,11 @@ ESP32は既存の固定登録バッファーを共通受信器へ渡し、追加
 
 保守対象の内訳は`rpc-protocol.ts` 84→77行、`bytecode_rpc.cpp` 296→286行、`main.cpp` 723→721行。補助の`remote.ts`は257→226行。従来の集計に含めない変更先も別途数え、`browser-runtime.ts`は361→358行、`browser-abi.ts`は94→93行、Workerは399行のまま、`bytecode.ts`はコメント変更だけで1,291行のままだった。今回変更した手書きソース全体では定義を含め57行減少したが、比較範囲を変えて過去の総量へ混算しない。従来範囲での生成化1の8,191行を下回る目標は引き続き未達。
 
-13生成物を照合し、TS 23配置・C++ 25固定配置のうち、登録ヘッダーだけが短縮され、他の配置の全長・位置は変わらないことと、RPCの7ヘッダーの版が3で揃うことを静的に確認した。Webのverify、現在のdefault_envsだけのESP32ビルド、Emscripten 4.0.23のブラウザVM再ビルドも成功した。ホストのメモリー不足へは一時的な並列数・メモリー上限の調整で対応し、ビルド設定ファイルは変更していない。詳細・未確認範囲は[Webの記録](../../build-and-test.md)・[ESP32の記録](../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ・実BLE／Wi-Fi・Upload・実機確認は行っていない。Snapshot取得・操作別振分け等の4-Bは進行中で、Future・配列・Python RPCのWi-Fi配送は未着手。
+13生成物を照合し、TS 23配置・C++ 25固定配置のうち、登録ヘッダーだけが短縮され、他の配置の全長・位置は変わらないことと、RPCの7ヘッダーの版が3で揃うことを静的に確認した。Webのverify、現在のdefault_envsだけのESP32ビルド、Emscripten 4.0.23のブラウザVM再ビルドも成功した。ホストのメモリー不足へは一時的な並列数・メモリー上限の調整で対応し、ビルド設定ファイルは変更していない。詳細・未確認範囲は[Webの記録](../../build-and-test.md)・[ESP32の記録](../../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ・実BLE／Wi-Fi・Upload・実機確認は行っていない。Snapshot取得・操作別振分け等の4-Bは進行中で、Future・配列・Python RPCのWi-Fi配送は未着手。
 
 ##### 4-B継続：Snapshotのチャンク受信・確定値照合の共通化（2026-11-29）
 
-[wire.proto](../../../diagram/rpc/wire.proto)の既存返信宣言へ`value`・`extra`の任意照合を加え、Snapshotのチャンク位置・長さと、再開操作が消費した停止IDの照合を生成した。[debug-protocol.ts](../../../diagram/ts/ble-wifi/debug-protocol.ts)の個別照合を削除し、専用の分割ループを既存の`forWireChunks()`へ接続した。[wire-transfer.ts](../../../diagram/ts/ble-wifi/wire-transfer.ts)のResult待ちは、ACK確定後にDataを読んで指定された最終領域へコピーする。Dataの実長とACKの対応は別々に確認し、Dataのコピーが終わるまで論理要求の待ち列を保持する。
+[wire.proto](../../../diagram/rpc/wire.proto)の既存返信宣言へ`value`・`extra`の任意照合を加え、Snapshotのチャンク位置・長さと、再開操作が消費した停止IDの照合を生成した。[debug-protocol.ts](../../../diagram/ts/ble-wifi/debug-protocol.ts)の個別照合を削除し、専用の分割ループを既存の`forWireChunks()`へ接続した。wire-transfer.ts（旧資料: `../../../diagram/ts/ble-wifi/wire-transfer.ts`）のResult待ちは、ACK確定後にDataを読んで指定された最終領域へコピーする。Dataの実長とACKの対応は別々に確認し、Dataのコピーが終わるまで論理要求の待ち列を保持する。
 
 チャンクごとの中間バッファーと二重コピーを削除した。全体・チャンク上限を定義から両側へ生成し、ESP32のチャンク選択と共通VMのSnapshot長計算も同じ生成値へ接続した。停止ID・実行世代と取得中断、最後のEvent再読取り、Snapshotの値・文字列・フレームの解釈は所有者に残した。確定したEventの長さで確保して全件受信した領域の外枠を再比較する検査と、常に0へ正規化した進捗用フィールドを再検査する到達不能な条件は削除した。内部の個数・文字列長等の範囲検査は維持する。
 
@@ -754,7 +754,7 @@ ESP32は既存の固定登録バッファーを共通受信器へ渡し、追加
 
 `debug-protocol.ts`は387→370行、共通転送は70→78行、ESP32のデバッガーは308→310行。補助の共通VMは1,630行のままで、上限の参照先だけを変更した。生成器・定義を含めた総量の減少は3行にとどまり、機能ファイルの17行削減だけを効果として報告しない。生成化1の8,191行を下回る目標は引き続き未達。
 
-13生成物を照合し、既存TS 23配置・C++ 25固定配置の全長・位置が同一であることを静的に確認した。最終変更後のWeb verify、現在のdefault_envsだけのESP32ビルド、Emscripten 4.0.23のブラウザVM再ビルドも成功した。詳細と未確認範囲は[Webの記録](../../build-and-test.md)・[ESP32の記録](../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、バイト列の実行比較、ブラウザ・実BLE／Wi-Fi・Upload・実機確認は行っていない。4-Bは操作別の生成接続・振分け、機器固有の入力・受付結果等が残る進行中で、Future・配列・Python RPCのWi-Fi配送には進めていない。
+13生成物を照合し、既存TS 23配置・C++ 25固定配置の全長・位置が同一であることを静的に確認した。最終変更後のWeb verify、現在のdefault_envsだけのESP32ビルド、Emscripten 4.0.23のブラウザVM再ビルドも成功した。詳細と未確認範囲は[Webの記録](../../build-and-test.md)・[ESP32の記録](../../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、バイト列の実行比較、ブラウザ・実BLE／Wi-Fi・Upload・実機確認は行っていない。4-Bは操作別の生成接続・振分け、機器固有の入力・受付結果等が残る進行中で、Future・配列・Python RPCのWi-Fi配送には進めていない。
 
 ##### 4-B共通基盤：デバッグ要求生成とサーバー振分けの接続（2026-11-29）
 
@@ -762,7 +762,7 @@ ESP32は既存の固定登録バッファーを共通受信器へ渡し、追加
 
 TypeScriptのQueryのrevision=0、共通ヘッダーと追加引数の連結を呼出元から削除した。CHUNK・再開は全要求を直接生成し、中間の本体用codecを削除した。待ち列に置く要求はその時点のコード世代・停止IDを保持し、別の実行へ付け替えない。期限・取消・ACK後のData取得は既存共通処理を使い、要求番号と論理要求の直列化は所有者に残す。
 
-C++の振分けは教材側の[control_rpc.generated.h/.cpp](../../../../esp32/app/diagram-control/include/control_rpc.generated.h)へ出力する。ヘッダーは宣言、実装は.cppとし、Protocolライブラリーから教材クラスへ依存させない。[BytecodeDebugger](../../../../esp32/app/diagram-control/src/bytecode_debugger.cpp)は要求番号・プログラム世代の受付と、Snapshot選択・VM再開・PCの意味検証／適用を担当する。旧handle()の操作別形式分岐・復号を削除した。追加の仮想関数・コールバック表・実行状態・受信バッファーは持たない。
+C++の振分けは教材側の[control_rpc.generated.h/.cpp](../../../../../esp32/lib/services/include/control_rpc.generated.h)へ出力する。ヘッダーは宣言、実装は.cppとし、Protocolライブラリーから教材クラスへ依存させない。BytecodeDebugger（旧資料: `../../../../../esp32/app/diagram-control/src/bytecode_debugger.cpp`）は要求番号・プログラム世代の受付と、Snapshot選択・VM再開・PCの意味検証／適用を担当する。旧handle()の操作別形式分岐・復号を削除した。追加の仮想関数・コールバック表・実行状態・受信バッファーは持たない。
 
 コメント・空行・生成物を除く、今回着手時からの同一範囲の集計は次のとおり。基準JSONは変更していない。
 
@@ -778,7 +778,7 @@ C++の振分けは教材側の[control_rpc.generated.h/.cpp](../../../../esp32/a
 
 `debug-protocol.ts`は370→374行、ESP32のヘッダーは54→62行、実装は310→284行。要求を生成する呼出しと型付きハンドラーの宣言は残る。共通生成器80行の追加等により、定義・生成器を含む総量は101行増えた。基盤の追加による増加を除外して削減完了とは扱わない。以降はこの基盤への接続をまとめて行い、最終的に旧接続を削除して総量を再評価する。生成化1の8,191行を下回る目標は未達。
 
-13生成物の照合、最終変更後の型ビルド、既定環境だけのESP32ビルドが成功した。既存TSの継続22配置・C++の25固定配置は同一で、TSに加えた2つの全要求の配置は既存C++と静的に一致した。通信の版・バイト配置は維持する。Web公開ビルドは一度ホストのメモリー不足で止まったが、同日の再実行で型・公開ビルド・成果物の静的確認まで完了した。共通VMの実装と生成C++の実行コードに変更はなく、Wasmの再ビルドは行っていない。詳細は[Webの記録](../../build-and-test.md)・[ESP32の記録](../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ・実BLE／Wi-Fi・Upload・実機確認は未実施。代表経路の静的確認・ビルド記録が揃ったため、次にPython RPCや機器等の残る接続をまとめて移行する。Future等は未着手。
+13生成物の照合、最終変更後の型ビルド、既定環境だけのESP32ビルドが成功した。既存TSの継続22配置・C++の25固定配置は同一で、TSに加えた2つの全要求の配置は既存C++と静的に一致した。通信の版・バイト配置は維持する。Web公開ビルドは一度ホストのメモリー不足で止まったが、同日の再実行で型・公開ビルド・成果物の静的確認まで完了した。共通VMの実装と生成C++の実行コードに変更はなく、Wasmの再ビルドは行っていない。詳細は[Webの記録](../../build-and-test.md)・[ESP32の記録](../../../../../esp32/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ・実BLE／Wi-Fi・Upload・実機確認は未実施。代表経路の静的確認・ビルド記録が揃ったため、次にPython RPCや機器等の残る接続をまとめて移行する。Future等は未着手。
 
 #### 4-A／4-Bの測定・判定方法
 
@@ -891,7 +891,7 @@ C++の振分けは教材側の[control_rpc.generated.h/.cpp](../../../../esp32/a
 | 共通RPC APIの生成・照合 | `.proto`を変更した場合は生成器を実行し、Webと変更対象のESP32生成物を照合する。新しい実行手順の生成物も照合対象へ含め、単位・型・受付と完了・既存バイト列／窓口との静的対応を確認する。具体的なコマンドは[生成・検証記録](../../build-and-test.md)を参照する。生成物を手編集せず、配列やFutureの実配送確認とは区別する。 |
 | 旧実装削除・手書き削減 | 第4段階の測定方法で同一範囲を比較し、両側・機能別・新共通ランタイム・生成器・定義・補助ファイルを報告する。新設ファイルを含む手書き総量と削除箇所を確認し、生成行数・関数数の減少やビルド成功だけで目的達成としない。 |
 | Webビルド | uroaで`npm.cmd run verify`。型・公開ビルド・資産の静的確認であり、RPCの実行確認ではない。 |
-| ブラウザ用VMビルド | 共通VM・`browser/host.cpp`・C公開関数を変更した段階で[ブラウザVMのビルド手順](../../../../esp32/app/diagram-control/browser/README.md)に従いJS／Wasmとマニフェストを再生成する。生成済みJS／Wasmを手編集しない。 |
+| ブラウザ用VMビルド | 共通VM・`browser/host.cpp`・C公開関数を変更した段階で[ブラウザVMのビルド手順](../../../../../esp32/app/diagram-control/browser/README.md)に従いJS／Wasmとマニフェストを再生成する。生成済みJS／Wasmを手編集しない。 |
 | ESP32ビルド | 実行直前に`platformio.ini`の`default_envs`を読み、diagram-controlで下記コマンドを実行する。`-e`で別環境へ上書きしない。 |
 | ブラウザ実行候補 | 初期化後の受付継続、2回目の呼出し、戻り値、エラー表示、Stop・再実行。ブラウザで実行していなければ未確認とする。 |
 | 実通信・実機候補 | BLE／Wi-Fiごとの整数・配列RPC、結果待ち中のESP32処理継続、切断・遅延・期限切れ・旧応答、通知呼出しの順序、上限時の失敗。ビルド結果から動作済みとは判断しない。 |

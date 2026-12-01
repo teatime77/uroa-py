@@ -4,7 +4,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 
 const webRoot = process.cwd();
-const roots = ['binaryen', '@wasmer/wasi', '@wasmer/wasmfs', 'fflate', 'path-browserify', 'buffer'];
+const roots = ['binaryen', '@wasmer/wasi', '@wasmer/wasmfs', 'fflate', 'path-browserify'];
 const seen = new Set();
 const sections = [];
 

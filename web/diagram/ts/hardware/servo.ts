@@ -3,7 +3,7 @@
  * 通信はdevice.protoから生成したRPC APIへ渡し、ACKと機器固有の入力検査はdevice-connection.tsへ委譲する。
  */
 import type { DeviceRegistration } from "../ble-wifi/device-telemetry";
-import { Vec2 } from "@i18n";
+import { Vec2 } from "@shared/core/vector";
 import { DeviceType, FunctionBlock, registerFunctionBlock } from "../block";
 import { diagramDevice, type ServoMode } from "../ble-wifi/device-connection";
 import { PortType, theCanvas } from "../diagram_util";

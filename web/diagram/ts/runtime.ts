@@ -1,7 +1,7 @@
 /**
  * diagramの実行世代、停止通知、データ依存順の開始処理と取消可能な待機を管理する。ブロックの描画や保存は扱わない。
  */
-import { cancelSpeech } from "@i18n";
+import { cancelSpeech } from "@shared/i18n/speech";
 import type { ActionBlock } from "./procedure";
 import type { Block, FunctionBlock } from "./block";
 

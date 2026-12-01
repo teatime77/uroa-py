@@ -15,7 +15,8 @@
  * 既存C++の生成先は退避したlib/protocol-legacy。完成形Protocolはprotocol-generatorから両側へ別途生成する。
  * 認証・セッション世代・VMの状態遷移は既存の通信所有者に残す。
  * 固定値・enum・下限は通常の形式検査へ生成する。C++復号は値を保持し、検査は別関数とする。
- * 既定はWebだけを生成する。--esp32で隣接ESP32のヘッダー・実装も更新・照合する。
+ * 既定はWebだけを生成する。--esp32-dir <path>で指定したESP32の成果物も更新・照合する。
+ * 相対配置からESP32を推測しない。protocol-generator.mjsにも同じ出力先を渡す。
  */
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -31,10 +32,19 @@ import { generateProtocol } from "./protocol-generator.mjs";
 /** 生成元と明示的な出力先。作業ディレクトリーには依存しない。 */
 const directory = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const flags = new Set(process.argv.slice(2));
-for (const flag of flags) {
-    if (flag !== "--check" && flag !== "--esp32") {
-        throw new Error(`未対応の引数: ${flag}`);
+const flags = new Set();
+let esp32Directory;
+const args = process.argv.slice(2);
+for (let index = 0; index < args.length; index++) {
+    const flag = args[index];
+    if (flag === "--check") {
+        flags.add(flag);
+    }
+    else if (flag === "--esp32-dir" && args[index + 1] && !args[index + 1].startsWith("--")) {
+        esp32Directory = resolve(args[++index]);
+    }
+    else {
+        throw new Error(`未対応の引数: ${flag}。C++も対象にする場合は --esp32-dir <path> を指定してください。`);
     }
 }
 const root = new protobuf.Root();
@@ -669,17 +679,17 @@ const outputs = [[resolve(directory, "../ts/ble-wifi/device-rpc.generated.ts"), 
     [resolve(directory, "../ts/ble-wifi/device-json.generated.ts"), json.ts],
     [resolve(directory, "../ts/ble-wifi/device-rpc-codec.generated.ts"), tsCodecSource],
     [resolve(directory, "../ts/ble-wifi/device-control.generated.ts"), controlSource]];
-if (flags.has("--esp32")) {
-    outputs.push([resolve(directory, "../../../esp32/lib/protocol/include/uroa_rpc.generated.h"), cpp]);
-    outputs.push([resolve(directory, "../../../esp32/lib/protocol/src/uroa_rpc.generated.cpp"), cppSource]);
-    outputs.push([resolve(directory, "../../../esp32/lib/protocol/include/uroa_wire.generated.h"), wire.cppHeader]);
-    outputs.push([resolve(directory, "../../../esp32/lib/protocol/src/uroa_wire.generated.cpp"), wire.cpp]);
-    outputs.push([resolve(directory, "../../../esp32/lib/wifi/include/uroa_json.generated.h"), json.cppHeader]);
-    outputs.push([resolve(directory, "../../../esp32/lib/wifi/src/uroa_json.generated.cpp"), json.cpp]);
-    outputs.push([resolve(directory, "../../../esp32/lib/services/include/control_rpc.generated.h"), serverHeader + wire.serverHeader]);
-    outputs.push([resolve(directory, "../../../esp32/lib/services/src/control_rpc.generated.cpp"), serverSource + wire.serverCpp]);
+if (esp32Directory) {
+    outputs.push([resolve(esp32Directory, "lib/protocol/include/uroa_rpc.generated.h"), cpp]);
+    outputs.push([resolve(esp32Directory, "lib/protocol/src/uroa_rpc.generated.cpp"), cppSource]);
+    outputs.push([resolve(esp32Directory, "lib/protocol/include/uroa_wire.generated.h"), wire.cppHeader]);
+    outputs.push([resolve(esp32Directory, "lib/protocol/src/uroa_wire.generated.cpp"), wire.cpp]);
+    outputs.push([resolve(esp32Directory, "lib/wifi/include/uroa_json.generated.h"), json.cppHeader]);
+    outputs.push([resolve(esp32Directory, "lib/wifi/src/uroa_json.generated.cpp"), json.cpp]);
+    outputs.push([resolve(esp32Directory, "lib/services/include/control_rpc.generated.h"), serverHeader + wire.serverHeader]);
+    outputs.push([resolve(esp32Directory, "lib/services/src/control_rpc.generated.cpp"), serverSource + wire.serverCpp]);
 }
-outputs.push(...generateProtocol(directory, flags.has("--esp32")));
+outputs.push(...generateProtocol(directory, esp32Directory));
 for (const [path, content] of outputs) {
     if (flags.has("--check")) {
         let existing;
