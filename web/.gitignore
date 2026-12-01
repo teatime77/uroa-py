@@ -1,0 +1,47 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+
+# Dependency directories
+node_modules/
+
+# TypeScript cache
+*.tsbuildinfo
+
+# Build output
+dist/
+**/dist/
+tmp/
+
+# Coverage
+coverage/
+.nyc_output/
+
+# Local test scripts
+/tests/**/*.mjs
+
+# dotenv environment variable files
+.env
+.env.*
+!.env.example
+
+# Vite
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+
+# Firebase cache directory
+.firebase/
+
+# IDE settings
+.vscode/
+.cursor/
+public/algebra/output
+.firebaserc
+docs/validation/2026-10-10/
+docs/validation/2026-10-10-fixes/
+public/diagram/python/*
+!public/diagram/python/numeric-kernel.py
+!public/diagram/python/rpc-notify-browser.py
+!public/diagram/python/rpc-notify-esp32.py
+public/diagram/data/

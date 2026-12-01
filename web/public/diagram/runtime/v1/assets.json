@@ -1,0 +1,18 @@
+{
+    "wccCommit": "659a1773f20499864a8c3fdc7cd25cb506092bc1",
+    "emscriptenVersion": "4.0.23",
+    "files": {
+        "python-vm.mjs": {
+            "sha256": "d6f9e8e30f27361c3bf43a93cd03d14ca4db9df35fce009863df529d8d41c614",
+            "bytes": 9771
+        },
+        "python-vm.wasm": {
+            "sha256": "bd1d3f98b60725bcd908ff6182f4814edb4250a14ec7ba81c73c11dde7b46248",
+            "bytes": 46474
+        },
+        "wccfiles.zip": {
+            "sha256": "001b84ef7074f93cd819ce61998f351f6cb01b2e05297119299af1f7e3852b05",
+            "bytes": 163911
+        }
+    }
+}

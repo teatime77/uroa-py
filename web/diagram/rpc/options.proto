@@ -1,0 +1,176 @@
+syntax = "proto3";
+package uroa;
+import "google/protobuf/descriptor.proto";
+
+// Command v1への宣言的な対応。フィールド名だけを参照し、実装コードは指定しない。
+message CommandCheck {
+    string field = 1;
+    uint32 equals = 2;
+    uint32 max = 3;
+    repeated uint32 one_of = 4;
+}
+message CommandServer {
+    string handler = 1;
+    string value_name = 2;
+    uint32 value_scale = 3;
+    bool context = 4;
+    bool echo_channel = 5;
+    bool notify_io_error = 6;
+    bool status_only = 7;
+    repeated CommandCheck checks = 8;
+}
+message StatusBinding {
+    uint32 channel_count = 1;
+    uint32 speed_flag = 2;
+    uint32 speed_scale = 3;
+}
+message RecordVariant {
+    uint32 tag = 1;
+    string type = 2;
+}
+// 列を共通の値型へ復号する際、そのレコードに存在しないフィールドへ入れる値。
+message RecordFieldDefault {
+    string field = 1;
+    uint32 value = 2;
+}
+message RecordSet {
+    string header = 1;
+    string tag_field = 2;
+    repeated RecordVariant variants = 3;
+    uint32 max_records = 4;
+    uint32 max_bytes = 5;
+    repeated RecordFieldDefault entry_defaults = 6;
+}
+message TransportRoute {
+    string path = 1;
+    string op = 2;
+    string verb = 3;
+    bool authenticated = 4;
+    uint32 min_bytes = 5;
+    uint32 max_bytes = 6;
+    string callback = 7;
+    bool required = 8;
+    bool stack_buffer = 9;
+    string storage = 10;
+    string channel = 11;
+    string client_method = 12;
+    string mime = 13;
+    bool camera = 14;
+    string server_method = 15;
+}
+message CommandCase {
+    string equals = 1;
+    string opcode = 2;
+    string channel = 3;
+    string value = 4;
+    uint32 constant_value = 5;
+    uint32 scale = 6;
+    bool signed_value = 7;
+    string duration = 8;
+    CommandServer server = 9;
+}
+message CommandBinding {
+    string selector = 1;
+    repeated CommandCase cases = 2;
+}
+
+// コード・PC一覧・RPC登録の段階転送を記述する。各配列は同じ順の転送種別に対応する。
+// size/offsetは同じ16/32ビット幅、unit_bytesはその値1単位のバイト数。認証・VM・実装コードは含めない。
+message UploadBinding {
+    repeated string names = 1;
+    string operations = 2;
+    repeated string begin = 3;
+    repeated string data = 4;
+    repeated string commit = 5;
+    string abort = 6;
+    string begin_packet = 7;
+    string size_field = 8;
+    string data_packet = 9;
+    string offset_field = 10;
+    uint32 unit_bytes = 11;
+    bool acknowledge_each = 12;
+    uint32 receive_timeout_ms = 13;
+    uint32 reply_timeout_ms = 14;
+    uint32 poll_interval_ms = 15;
+}
+
+// 対応キーが違うRead値は待つ。reject_mismatchでは拒否し、waitの不一致は未完了とする。
+// confirmは呼出元が指定した値だけを照合し、nonzeroは確定後に検査する。
+message ReplyBinding {
+    repeated string correlate = 1;
+    repeated string wait = 2;
+    repeated string confirm = 3;
+    repeated string nonzero = 4;
+    string result_field = 5; // 未指定はcode。要求Eventではerrorを使う。
+    string empty_field = 6; // 0なら空のEvent。対応を確認してからundefinedを返す。
+    bool reject_mismatch = 7; // Eventの旧nonceは待たずに失効として拒否する。
+}
+
+// 既存wire窓口のservice/rpc。実行状態は所有者に残し、要求の組立て・形式検査・振分けを生成する。
+message WireService {
+    string header = 1;
+    string operations = 2;
+    string owner = 3; // 教材側の機能所有者クラス。ライブラリーからは依存しない。
+    string owner_include = 4;
+}
+message WireCall {
+    repeated string operations = 1;
+    bool program = 2; // 現在のコード世代を必要とする操作。Queryだけはrevision=0。
+    string upload = 3; // 既存upload接続表の名前。操作を再定義せず同じBEGIN/DATA/COMMITを使う。
+}
+
+// 生成時だけ使う属性。Protocol Buffersのシリアライズは通信に使わない。
+extend google.protobuf.FileOptions {
+    uint32 api_version = 51001;
+    uint32 max_pending = 51002;
+}
+extend google.protobuf.MessageOptions {
+    bool wire_packet = 51101;
+    string host_type = 51102;
+    string host_import = 51103;
+    string ts_codec = 51104; // 未指定は出力しない。encode/decode/write（既存領域）をカンマで列挙する。
+    string cpp_codec = 51105; // 未指定は出力しない。encode/decodeをカンマで列挙する。
+    string result_enum = 51106; // 結果番号とメッセージを持つenum。
+    StatusBinding status_binding = 51107;
+    bool extended_codec = 51108; // 部分領域・固定bytesを扱う共通wire codec。
+    RecordSet record_set = 51109;
+    bool json_codec = 51110;
+    UploadBinding upload = 51111;
+    ReplyBinding reply = 51112;
+}
+extend google.protobuf.FieldOptions {
+    uint32 bits = 51201;
+    uint32 max_length = 51202;
+    bool host_optional = 51203;
+    uint32 fixed_value = 51204; // 固定値。受信の形式検査にも使う。
+    uint32 min_value = 51205; // 整数・enumの受理下限。未指定なら型の下限。
+    uint32 wire_default = 51206; // 要求へ明示指定しない場合の既存値。
+    uint32 fixed_length = 51207; // bytesの固定長。可変長本体の所有権は転送側に残す。
+    uint32 max_value = 51208;
+    uint32 sentinel = 51209; // 範囲外で許す予約値。
+    string json_literal = 51210;
+    bool json_bool_literal = 51211;
+}
+extend google.protobuf.ServiceOptions {
+    uint32 service_id = 51301;
+    string scope = 51302;
+    WireService wire_service = 51303;
+}
+extend google.protobuf.MethodOptions {
+    uint32 method_id = 51401;
+    string api_name = 51402;
+    string transport = 51403;
+    string completion = 51404;
+
+    bool synchronous = 51406;
+    bool priority = 51407;
+    string subscription = 51408;
+    CommandBinding command = 51409;
+    TransportRoute route = 51410;
+    WireCall wire_call = 51411;
+}
+extend google.protobuf.EnumValueOptions {
+    string result_message = 51501;
+    bool command_trace = 51502;
+    string json_name = 51503;
+}

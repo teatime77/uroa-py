@@ -1,0 +1,228 @@
+namespace algebra
+
+law 整数倍
+    let a : Real
+
+    2 * a = a + a
+
+law 分数
+    let a, b, c, d : Real
+    param x : Real
+
+    a / b = (x * a) / (x * b)
+
+    (a / b) * c = (a * c) / b
+
+    c * (a / b) = (c * a) / b
+
+    (a / b) * (c / d) = (a * c) / (b * d)
+
+law 加法の交換法則
+    let a, b : Real
+    a + b = b + a
+
+law 加法の結合法則
+    let a, b, c : Real
+    a + (b + c) = (a + b) + c
+
+law 乗法の交換法則
+    let a, b : Real
+    a * b = b * a
+
+law 乗法の結合法則
+    let a, b, c : Real
+    a * (b * c) = (a * b) * c
+
+law 加法と乗法の分配法則
+    let a, b, c : Real
+    a * (b + c) = a * b + a * c
+
+    (a + b) * c = a * c + b * c
+proof
+// @ #乗法の交換法則.1, #0.L, #0.L
+// @ #加法と乗法の分配法則.1
+// @ #乗法の交換法則.1, c * a
+// @ #乗法の交換法則.1, c * b
+© 1, (a + b) * c
+@ (a + b) * c, #乗法の交換法則.1.1, 2, c * (a + b) 
+@ c * (a + b), #加法と乗法の分配法則.1.1, 2, c * a + c * b 
+@ c * a, #乗法の交換法則.1.1, 2, a * c + c * b 
+@ c * b, #乗法の交換法則.1.1, 2, a * c + b * c 
+qed
+
+theorem 三角比の相互関係
+    let θ : Real
+    tan(θ) = sin(θ) / cos(θ)
+
+    sin(θ)^2 + cos(θ)^2 = 1
+
+    1 + tan(θ)^2 = 1 / cos(θ)^2
+
+theorem π/2 - θ の三角比
+    let θ : Real
+    sin(π/2 - θ) = cos(θ)
+
+    cos(π/2 - θ) = sin(θ)
+
+    tan(π/2 - θ) = 1 / tan(θ)
+
+theorem π - θ の三角比
+    let θ : Real
+    sin(π - θ) = sin(θ)
+
+    cos(π - θ) = -cos(θ)
+
+    tan(π - θ) = -tan(θ)
+
+// △ABCで頂点A,B,Cの角度をα, β, γとし、頂点A,B,Cの対辺の長さをa, b, c とする。
+// △ABCの外接円の半径をRとする。
+theorem 正弦定理
+let A, B, C : Point
+let a = BC
+let b = CA
+let c = AB
+let α = ∠(B,A,C)
+let β = ∠(C,A)
+let γ = ∠(A,B)
+let R : Real
+
+    a / sin(α) = b / sin(β) = c / sin(γ) = 2 * R
+
+// 三角形の角度が既知なら1辺の長さから残りの2辺の長さを求められる。
+    a = b * sin(α) / sin(β) = c * sin(α) / sin(γ) = 2 * R * sin(α)
+    b = a * sin(β) / sin(α) = c * sin(β) / sin(γ) = 2 * R * sin(β)
+    c = a * sin(γ) / sin(α) = b * sin(γ) / sin(β) = 2 * R * sin(γ)
+
+
+law 三角関数
+    let a : Real
+
+    sin(-a) = - sin(a)
+
+    cos(-a) = cos(a)
+
+    tan(-a) = -tan(a)
+
+theorem 加法定理
+    let a, b : Real
+
+    sin(a + b) = sin(a) * cos(b) + sin(b) * cos(a)
+
+    cos(a + b) = cos(a) * cos(b) - sin(a) * sin(b)
+
+    tan(a + b) = (tan(a) + tan(b)) / (1 - tan(a) * tan(b))
+
+proof
+© 1, tan(a + b)
+@ tan(a + b), #三角比の相互関係.1.1, 2, sin(a + b) / cos(a + b) 
+@ cos(a + b), #加法定理.2.1, 2, sin(a + b) / (cos(a) * cos(b) - sin(a) * sin(b)) 
+@ sin(a + b), #加法定理.1.1, 2, (sin(a) * cos(b) + sin(b) * cos(a)) / (cos(a) * cos(b) - sin(a) * sin(b)) 
+@ (sin(a) * cos(b) + sin(b) * cos(a)) / (cos(a) * cos(b) - sin(a) * sin(b)), #分数.1.1, [["x", 1 / (cos(a) * cos(b))]], 2, (1 / (cos(a) * cos(b)) * (sin(a) * cos(b) + sin(b) * cos(a))) / (1 / (cos(a) * cos(b)) * (cos(a) * cos(b) - sin(a) * sin(b))) 
+@ (1 / (cos(a) * cos(b)) * (cos(a) * cos(b) - sin(a) * sin(b))), #加法と乗法の分配法則.1.1, 2, (1 / (cos(a) * cos(b)) * (sin(a) * cos(b) + sin(b) * cos(a))) / (1 / (cos(a) * cos(b)) * (cos(a) * cos(b)) - 1 / (cos(a) * cos(b)) * (sin(a) * sin(b))) 
+@ (1 / (cos(a) * cos(b)) * (sin(a) * cos(b) + sin(b) * cos(a))), #加法と乗法の分配法則.1.1, 2, (1 / (cos(a) * cos(b)) * (sin(a) * cos(b)) + 1 / (cos(a) * cos(b)) * (sin(b) * cos(a))) / (1 / (cos(a) * cos(b)) * (cos(a) * cos(b)) - 1 / (cos(a) * cos(b)) * (sin(a) * sin(b))) 
+@ 1 / (cos(a) * cos(b)) * (sin(a) * cos(b)), #分数.2.1, 2, ((sin(a) * cos(b)) / (cos(a) * cos(b)) + 1 / (cos(a) * cos(b)) * (sin(b) * cos(a))) / (1 / (cos(a) * cos(b)) * (cos(a) * cos(b)) - 1 / (cos(a) * cos(b)) * (sin(a) * sin(b))) 
+@ 1 / (cos(a) * cos(b)) * (sin(b) * cos(a)), #分数.2.1, 2, ((sin(a) * cos(b)) / (cos(a) * cos(b)) + (sin(b) * cos(a)) / (cos(a) * cos(b))) / (1 / (cos(a) * cos(b)) * (cos(a) * cos(b)) - 1 / (cos(a) * cos(b)) * (sin(a) * sin(b))) 
+@ 1 / (cos(a) * cos(b)) * (cos(a) * cos(b)), #分数.2.1, 2, ((sin(a) * cos(b)) / (cos(a) * cos(b)) + (sin(b) * cos(a)) / (cos(a) * cos(b))) / ((cos(a) * cos(b)) / (cos(a) * cos(b)) - 1 / (cos(a) * cos(b)) * (sin(a) * sin(b))) 
+@ - 1 / (cos(a) * cos(b)) * (sin(a) * sin(b)), #分数.2.1, 2, ((sin(a) * cos(b)) / (cos(a) * cos(b)) + (sin(b) * cos(a)) / (cos(a) * cos(b))) / ((cos(a) * cos(b)) / (cos(a) * cos(b)) - (sin(a) * sin(b)) / (cos(a) * cos(b))) 
+@ ((sin(a) * cos(b)) / (cos(a) * cos(b)) + (sin(b) * cos(a)) / (cos(a) * cos(b))) / ((cos(a) * cos(b)) / (cos(a) * cos(b)) - (sin(a) * sin(b)) / (cos(a) * cos(b))), #CancelCommonFactors, (sin(a) / cos(a) + sin(b) / cos(b)) / (1 - (sin(a) * sin(b)) / (cos(a) * cos(b))) 
+@ sin(a) / cos(a), #三角比の相互関係.1.2, 1, (tan(a) + sin(b) / cos(b)) / (1 - (sin(a) * sin(b)) / (cos(a) * cos(b))) 
+@ sin(b) / cos(b), #三角比の相互関係.1.2, 1, (tan(a) + tan(b)) / (1 - (sin(a) * sin(b)) / (cos(a) * cos(b))) 
+@ - (sin(a) * sin(b)) / (cos(a) * cos(b)), #分数.4.2, 1, (tan(a) + tan(b)) / (1 - sin(a) / cos(a) * sin(b) / cos(b)) 
+@ sin(a) / cos(a), #三角比の相互関係.1.2, 1, (tan(a) + tan(b)) / (1 - tan(a) * sin(b) / cos(b)) 
+@ sin(b) / cos(b), #三角比の相互関係.1.2, 1, (tan(a) + tan(b)) / (1 - tan(a) * tan(b)) 
+qed
+
+theorem 2倍角の公式
+    let a : Real
+
+    sin(2 * a) = 2 * sin(a) * cos(a)
+
+    cos(2 * a) = cos(a) ^ 2 - sin(a) ^ 2
+
+    tan(2 * a) = (2 * tan(a)) / (1 - tan(a) ^ 2)
+
+law 数列の極限
+let a, b : 数列
+let c : 実数
+
+    limit(a[n] + b[n], n,  ∞) = limit(a[n], n,  ∞) + limit(b[n], n,  ∞)
+
+    limit(c * a[n], n,  ∞) = c * limit(a[n], n,  ∞)
+
+law 関数の極限
+let f, g : 関数
+let c, a : 実数
+
+    limit(f(x) + g(x), x, a) = limit(f(x), x,  a) + limit(g(x), x,  a)
+
+    limit(c * f(x), x, a) = c * limit(f(x), x,  a)
+
+    limit(f(x) + g(x), x, ∞) = limit(f(x), x,  ∞) + limit(g(x), x,  ∞)
+
+    limit(c * f(x), x, ∞) = c * limit(f(x), x,  ∞)
+
+
+theorem 積分の微分
+let f : 関数
+let x, t: Real
+
+    diff(integrate(f, x, t, 0), x) = f(x)
+
+
+formula quadratic(a, b, c):
+    let x, a, b, c : Real
+
+    x = (-b + sqrt(b^2 - 4*a*c)) / (2*a)
+
+formula square(x:Real):
+    let x : Real
+
+    x^2 = x * x
+
+theorem pythagorean(a, b, c):
+    let a, b, c : Real
+
+    a^2 + b^2 = c^2
+
+
+theorem 二乗
+    let a : Complex
+
+    a ^ 2 = a * a
+
+theorem 多項式
+    let a, b, c, d : Real
+
+    (a + b) * (c + d) = a * c + a * d + b * c + b * d
+
+theorem 三乗
+    let a : Complex
+
+    a ^ 3 = a * a * a
+
+theorem 三角関数の法則
+    let a : Complex
+
+    1 - cos(a) = sin(a) * tan(a) = sin(a)^2 / cos(a)
+
+theorem 微分
+    let Δ, x : Real
+
+    limit(sin(Δ)/Δ, Δ,  0) = 1
+
+    limit((1 - cos(Δ))/Δ, Δ,  0) = 0
+
+    diff(sin(x), x) = limit ((sin(x + δ) - sin(x)) / δ, δ, 0) = limit ((sin(x) * cos(δ) + sin(δ) * cos(x) - sin(x)) / δ, δ, 0)
+
+    limit ((sin(x) * (cos(δ) -1 ) + sin(δ) * cos(x)) / δ, δ, 0) = cos(x)
+
+    diff(cos(x), x) = -sin(x)
+proof
+    // limit( (cos(x + Δ) - cos(x))/δ, δ, 0) = limit((cos(x)*cos(Δ) - sin(x)*sin(δ) - cos(x))/δ, δ, 0)
+    // = limit(((cos(x) - 1)*cos(Δ) - sin(x)*sin(δ))/δ, δ, 0) 
+qed
+
+theorem テスト
+    let t, x : Real
+
+    t = limit( integrate( sqrt(1 + t^2) / (1 + t/(1+t*2+x)), t, 0, 1 ) / root( (1 + x^2) / (1 + x), 3), x, 0)
