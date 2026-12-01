@@ -1,5 +1,5 @@
 /** 生成した単一HTML・ノートブック・共有ソースの対応を静的確認する。ブラウザーやVMは起動しない。 */
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { dirname, resolve, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Script } from "node:vm";
@@ -28,6 +28,23 @@ if (scripts.length !== 1 || scripts[0][1].includes("src=")) {
     throw new Error("実行JSが単一のインラインscriptではありません。");
 }
 new Script(scripts[0][2], { filename: "diagram-colab-inline.js" });
+// JSONのtypeNameはconstructor.nameと照合する。esbuildのkeepNamesが出力した名前保持処理を静的に確認する。
+// 教材内の文字列が残るだけでは不十分なので、クラスのstatic初期化で保持される名前を対象にする。
+const classNames = new Set([...scripts[0][2].matchAll(/\bstatic\s*\{\s*[\w$]+\(\s*this\s*,\s*"([^"]+)"\s*\)/g)]
+    .map(match => match[1]));
+const savedTypes = new Set();
+for (const name of await readdir(resolve(project, "web/public/diagram/data"))) {
+    if (!name.endsWith(".json")) {
+        continue;
+    }
+    const blocks = JSON.parse(await readFile(resolve(project, "web/public/diagram/data", name), "utf8"));
+    for (const block of blocks) {
+        savedTypes.add(block.typeName);
+        if (!classNames.has(block.typeName)) {
+            throw new Error(`保存JSONの型名が圧縮後に保持されていません: ${name}: ${block.typeName}`);
+        }
+    }
+}
 if (/\bnew\s+Worker\s*\(/.test(scripts[0][2]) || scripts[0][2].includes("wccfiles.zip")) {
     throw new Error("Colabの実行経路へブラウザー用VM・Cコンパイラーが混入しています。");
 }
@@ -56,4 +73,4 @@ for (const [name, bytes] of Object.entries(archive)) {
         throw new Error(`配布ソースが一致しません: ${name}`);
     }
 }
-console.log(`Colab dist OK: inline JS syntax, UTF-8 notebook, ${Object.keys(archive).length} matching archive files; browser/Colab operation not checked.`);
+console.log(`Colab dist OK: inline JS syntax, ${savedTypes.size} saved block names, UTF-8 notebook, ${Object.keys(archive).length} matching archive files; browser/Colab operation not checked.`);

@@ -76,6 +76,8 @@ const result = await build({
     root: web,
     mode: "colab",
     publicDir: false,
+    // JSONのtypeName・ブロック登録・コピーはconstructor.nameを使う。圧縮時も元の名前を必ず保持する。
+    esbuild: { keepNames: true },
     resolve: { alias: { "@shared": resolve(web, "shared"), "@parser": resolve(web, "shared/parser/index.ts") } },
     plugins: [assetPlugin],
     build: {

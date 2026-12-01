@@ -645,13 +645,14 @@ export function makeActionBlockByTypeName(typeName : string) : ActionBlock | und
 
 /**
  * 機能ブロックとアクションの型名を順に照合し、復元用のブロックを作る。
+ * 未対応の型は、JSONに保存されていた型名を含むエラーで報告する。
  */
 export function makeBlockByTypeName(typeName : string) : Block {
     let block: Block | undefined = makeFunctionBlockByTypeName(typeName);
     if(block == undefined){
         block = makeActionBlockByTypeName(typeName);
         if(block == undefined){
-            throw new MyError();
+            throw new MyError(`未対応のブロックです: ${typeName}`);
         }
     }
 
