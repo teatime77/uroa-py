@@ -10,13 +10,11 @@ Webの公開入口は `diagram/index.html`。ルートの `index.html` は検索
 | RPC定義・生成 | `diagram/rpc` |
 | device API定義・生成 | `diagram/python` |
 | 共通関数・ベクトル | `shared/core` |
-| UI配置・キャンバス入力 | `shared/ui`、`shared/canvas.ts`、`shared/layout` |
+| UI配置・キャンバス入力 | `diagram/ts/ui.ts`、`shared/canvas.ts` |
 | 翻訳・音声 | `shared/i18n` |
-| 数式解析・式変形 | `shared/parser`、`shared/algebra` |
-| 再生ブロック | `shared/movie`、`shared/game`、`shared/webgpu` |
-| movieの図形・教材管理 | `shared/plane`、`shared/firebase` |
-| 静的実行資産 | `public/diagram`、`public/game`、`public/movie`、`public/plane`、`public/firebase`、`public/i18n`、`public/webgpu` |
+| CalcBlock／CompareBlockの数式解析 | `shared/parser` |
+| 静的実行資産 | `public/diagram`、`public/i18n` |
 
-sharedの各フォルダーはnpmパッケージではなく、単一のTypeScript型チェックとViteビルドに含まれる。独立したalgebra・plane・game・movie・WebGPUのアプリ画面やURL選択処理は持たない。再生画面はdiagramのレイヤーとして残る。
+sharedの各フォルダーはnpmパッケージではなく、単一のTypeScript型チェックとViteビルドに含まれる。Python VMと無関係なmovie・game・WebGPUの再生ブロック、起動・停止接続、画面レイヤーは削除した。Firebase・plane・algebra・layoutも含まず、diagramだけを起動する。文字・翻訳・音声と数式解析モードはmain.tsで共通初期化する。
 
 ESP32側は [別リポジトリー](../../../esp32/README.md)。ブラウザー用VM資産はその共通C++ VMから生成済みのものを `public/diagram/runtime/v1` に保持する。ESP32ソースの取込みと他プラットフォームへのVM移植は未実施。

@@ -73,13 +73,6 @@ export default defineConfig({
         alias: {
             '@shared': resolve(import.meta.dirname, 'shared'),
             '@parser': resolve(import.meta.dirname, 'shared/parser'),
-            '@algebra': resolve(import.meta.dirname, 'shared/algebra'),
-            '@layout': resolve(import.meta.dirname, 'shared/layout'),
-            '@plane': resolve(import.meta.dirname, 'shared/plane'),
-            '@uroa-firebase': resolve(import.meta.dirname, 'shared/firebase'),
-            '@webgpu': resolve(import.meta.dirname, 'shared/webgpu'),
-            '@game': resolve(import.meta.dirname, 'shared/game'),
-            '@movie': resolve(import.meta.dirname, 'shared/movie'),
         },
     },
     plugins: [diagramFileListPlugin('data', '.json'), diagramFileListPlugin('python', '.py')],

@@ -1,4 +1,4 @@
-import katex from "katex";
+/** 数式解析の診断・DOM参照・配列生成を共有する。教材再生用の数式描画は含めない。 */
 
 const $dic = new Map<string, HTMLElement>();
 
@@ -29,7 +29,7 @@ export function assert(b : boolean, msg : string = ""){
     if(!b){
         throw new MyError(msg);
     }
-}    
+}
 
 export function msg(txt : string){
     console.log(txt);
@@ -37,27 +37,4 @@ export function msg(txt : string){
 
 export function range(n: number) : number[]{
     return [...Array(n).keys()];
-}
-
-export function getUserMacros(){
-    return {
-        "\\dif" : "\\frac{d #1}{d #2}",
-        "\\pdiff" : "\\frac{\\partial #1}{\\partial #2}",
-        "\\pddif" : "\\frac{\\partial^2 #1}{\\partial {#2}^2}",
-        "\\b" : "\\boldsymbol{#1}"
-    };
-}
-
-export function renderKatexSub(ele: HTMLElement, tex_text: string){
-    assert(katex != undefined);
-    ele.innerHTML = "";
-        
-    katex.render(tex_text, ele, {
-        throwOnError: false,
-        displayMode : true,
-        trust : true,
-        strict : false, // "ignore", // false, // handler,
-        // newLineInDisplayMode : "ignore",
-        macros : getUserMacros()
-    });
 }

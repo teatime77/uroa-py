@@ -1,4 +1,4 @@
-/** キャンバス・図形・ゲームで共有するベクトル演算。DOMの初期化は行わない。 */
+/** diagramのキャンバスとUIで共有するベクトル演算。DOMの初期化は行わない。 */
 import { assert } from "./util";
 
 export class Vec2 {

@@ -1,5 +1,5 @@
 /**
- * 順番に実行するアクションと、条件分岐・繰返し・他アプリ再生を実装する。停止可能な実行待機と連鎖実行はruntime.tsを利用する。
+ * 順番に実行するアクションと、条件分岐・繰返しを実装する。停止可能な実行待機と連鎖実行はruntime.tsを利用する。
  */
 import { msg, sleep, MyError, assert } from "@shared/core/util";
 import { Speech, setVoiceLanguageCode } from "@shared/i18n/speech";
@@ -10,10 +10,6 @@ import { Block, makeFunctionBlockByTypeName } from "./block";
 import { NumberPort, Port, TextPort } from "./port";
 import { nest_h1, notchRadius, PortType, sleepIcon, ttsIcon } from "./diagram_util";
 import { allActions } from "./canvas";
-import { switchActiveModule } from "./diagram_util";
-import { playAllGraph } from "@movie";
-import { playGameWorld } from "@game";
-import { playWebGPUPackage } from "@webgpu";
 
 /**
  * 入れ子ブロックの内部領域に加える高さ（pixel）。
@@ -619,111 +615,6 @@ export class InfiniteLoop extends NestBlock {
     }
 }
 
-/**
- * movieの再生中だけ表示レイヤーを切り替えるアクション。
- */
-export class PlayMovieBlock extends ActionBlock {
-    /**
-     * この型の状態と依存先を初期化する。
-     *
-     * @param data 初期属性または処理対象のデータ。
-     */
-    constructor(data : Attr){
-        super(data);
-    }
-    /**
-     * 部品の内容に必要な描画サイズをboxSizeへ設定する。
-     */
-    setBoxSize() : void {
-        this.boxSize = new Vec2(200, 60);
-    }
-    /**
-     * movieの再生を待ち、終了時にdiagramのレイヤーへ戻す。
-     */
-    async run(){
-        switchActiveModule("layer-movie");
-        try {
-            await playAllGraph(() => stopFlag);
-        } finally {
-            switchActiveModule("layer-diagram");
-        }
-    }
-}
-
-/**
- * 指定したゲームを表示して完了まで待つアクション。
- */
-export class PlayGameBlock extends ActionBlock {
-    /**
-     * ブロックの処理に渡す値の入力ポート。
-     */
-    inputPort = new TextPort(this, PortType.inputPort);
-    /**
-     * この型の状態と依存先を初期化する。
-     *
-     * @param data 初期属性または処理対象のデータ。
-     */
-    constructor(data : Attr){
-        super(data);
-        this.ports.push(this.inputPort);
-    }
-    /**
-     * 部品の内容に必要な描画サイズをboxSizeへ設定する。
-     */
-    setBoxSize() : void {
-        this.boxSize = new Vec2(200, 60);
-    }
-    /**
-     * 入力したゲーム名で再生を開始し、終了時にdiagramへ戻す。
-     */
-    async run(){
-        const target = this.inputPort.stringValue().trim();
-        switchActiveModule("layer-game");
-        try {
-            await playGameWorld(target, () => stopFlag);
-        } finally {
-            switchActiveModule("layer-diagram");
-        }
-    }
-}
-
-/**
- * 指定したWebGPUパッケージを表示して再生するアクション。
- */
-export class PlayWebGPUBlock extends ActionBlock {
-    /**
-     * ブロックの処理に渡す値の入力ポート。
-     */
-    inputPort = new TextPort(this, PortType.inputPort);
-    /**
-     * この型の状態と依存先を初期化する。
-     *
-     * @param data 初期属性または処理対象のデータ。
-     */
-    constructor(data : Attr){
-        super(data);
-        this.ports.push(this.inputPort);
-    }
-    /**
-     * 部品の内容に必要な描画サイズをboxSizeへ設定する。
-     */
-    setBoxSize() : void {
-        this.boxSize = new Vec2(200, 60);
-    }
-    /**
-     * 入力したパッケージ名でWebGPUを再生し、終了時にdiagramへ戻す。
-     */
-    async run(){
-        const pkgName = this.inputPort.stringValue().trim();
-        switchActiveModule("layer-webgpu");
-        try {
-            await playWebGPUPackage(pkgName);
-        } finally {
-            switchActiveModule("layer-diagram");
-        }
-    }
-}
-
 /** 外部ActionBlockはここへ登録し、procedure.tsから派生モジュールへの循環importを避ける。 */
 const actionBlockFactories = new Map<string, () => ActionBlock>();
 
@@ -735,7 +626,7 @@ export function registerActionBlock(typeName: string, factory: () => ActionBlock
 }
 
 /**
- * 登録表または組込み型名からアクションを作る。未知の型はundefined。
+ * 登録表または組込み型名からアクションを作る。未知の型はundefined。削除した再生ブロックの型名は復元対象にしない。
  */
 export function makeActionBlockByTypeName(typeName : string) : ActionBlock | undefined {
     const factory = actionBlockFactories.get(typeName);
@@ -749,9 +640,6 @@ export function makeActionBlockByTypeName(typeName : string) : ActionBlock | und
     case TTSBlock.name:                      return new TTSBlock({});
     case SleepBlock.name:                    return new SleepBlock({});
     case TriggerGate.name:                   return new TriggerGate({});
-    case PlayMovieBlock.name:                return new PlayMovieBlock({});
-    case PlayGameBlock.name:                 return new PlayGameBlock({});
-    case PlayWebGPUBlock.name:               return new PlayWebGPUBlock({});
     }
 }
 

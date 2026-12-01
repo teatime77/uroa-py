@@ -8,18 +8,21 @@
         "noEmit": true,
         "esModuleInterop": true,
         "forceConsistentCasingInFileNames": true,
-        "types": ["vite/client", "@webgpu/types"],
+        "types": [
+            "vite/client"
+        ],
         "paths": {
-            "@shared/*": ["./shared/*"],
-            "@parser": ["./shared/parser/index"],
-            "@algebra": ["./shared/algebra/index"],
-            "@layout": ["./shared/layout/index"],
-            "@plane": ["./shared/plane/index"],
-            "@uroa-firebase": ["./shared/firebase/index"],
-            "@webgpu": ["./shared/webgpu/index"],
-            "@game": ["./shared/game/index"],
-            "@movie": ["./shared/movie/index"]
+            "@shared/*": [
+                "./shared/*"
+            ],
+            "@parser": [
+                "./shared/parser/index"
+            ]
         }
     },
-    "include": ["diagram/ts", "shared", "scripts/webgpu", "vite.config.ts"]
+    "include": [
+        "diagram/ts",
+        "shared",
+        "vite.config.ts"
+    ]
 }

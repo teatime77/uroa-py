@@ -31,7 +31,7 @@
 
 | ファイル | 役割・最初に見る箇所 |
 |---|---|
-| [diagram/ts/main.ts](../../diagram/ts/main.ts) | URLで起動先を選び、diagram → game → webgpu → movieを初期化。子アプリ停止を接続し、pagehide・HMRで片付ける |
+| [diagram/ts/main.ts](../../diagram/ts/main.ts) | 文字・翻訳・音声と数式解析モードを準備してdiagramを初期化。pagehide・HMRで片付ける |
 | [index.ts](../../diagram/ts/index.ts) | Main、initDiagram、Start/Stop、ツールの型番号・生成、JSON読込、disposeDiagram |
 | [canvas.ts](../../diagram/ts/canvas.ts) | Canvasのpointer操作・再描画、ToolItem、Editor、ActionBlockのルート抽出・配置 |
 | [ui.ts](../../diagram/ts/ui.ts) | UIの位置・余白・枠・描画コンテキスト、children、Label、canvas上のButton |
@@ -89,7 +89,7 @@ FunctionBlockは通常のデータブロックで、手続き用のtop/bottomポ
 
 ## 4. 現在のブロックと実装範囲
 
-ツールボックスは現在27種類。以下はソースの実装説明で、実機で動いたという保証ではない。
+ツールボックスは現在24種類。再生ブロック3種類は削除済みで、固定番号18〜20は欠番。保存図は型名で復元し、削除済みの型名を含む図は非対応。以下はソースの実装説明で、実機で動いたという保証ではない。
 
 | ブロック | 入出力・動作 | 主な制約 |
 |---|---|---|
@@ -107,7 +107,6 @@ FunctionBlockは通常のデータブロックで、手続き用のtop/bottomポ
 | TTSBlock／SleepBlock | 文字列の読み上げ／数値秒の取消可能な待機 | ActionBlock。runの入力は未取得値を許す読み取りではない |
 | PythonBlock | Pythonの編集・BLE／Wi-Fi転送・VM開始／停止 | ActionBlock。UI・保存・実行の待機範囲は[ソースの仕様コメント](../../diagram/ts/python/python-block.ts)を参照 |
 | IfBlock／InfiniteLoop | 条件値1で内側を実行／内側を繰り返す | NestBlock。IfのconditionPortは型未指定Portで、isTrueは値1を判定する |
-| PlayMovieBlock／PlayGameBlock／PlayWebGPUBlock | 子アプリを実行してdiagramへ戻る | game・webgpuはTextPortで対象を指定。共通入口の停止接続も確認する |
 | CameraBlock | 「端末のカメラ／XIAO」の選択、端末カメラの開始・停止、画像表示 | 既定はXIAO。端末は明示操作・カメラ権限とHTTPS／localhostが必要。画像のポート値伝播は未実装。物体検出はObjectDetectionBlockが画像を参照 |
 | ObjectDetectionBlock | Geminiへ画像を1枚送信し、日本語ラベル・矩形表示、ラベル・個数・先頭物体のStruct出力 | 手動1回／Startで1回。自分のAPIキーを一時保持。モデル名だけ保存。信頼度スコア・連続送信・学習は追加しない。[物体検出ガイド](diagram-gemini-object-detection.md) |
 | ImageCaptionBlock | Geminiへ画像を1枚送信し、日本語の短い説明文をTextPort出力 | 手動の「画像を説明」／Startで1回。Startでは説明取得後にTTSへ進める。モデル名だけ保存。[画像説明ガイド](diagram-image-caption.md) |
@@ -117,7 +116,7 @@ FunctionBlockは通常のデータブロックで、手続き用のtop/bottomポ
 
 モードによって`children()`へ追加するボタンは、初期モードで表示しない場合も描画コンテキストを設定する。ServoMotorBlockは`setContext2D()`で速度0ボタンも初期化し、モード変更後の描画・ヒット判定に使う。
 
-`JoyStickBlock`はblock.tsの生成関数にあるが、現在の26種類のツールには入っていない。旧`plot/`フォルダーと、実装済みの`diagram/ts/plot/plot.ts`は別のものとして扱う。
+`JoyStickBlock`はblock.tsの生成関数にあるが、現在の24種類のツールには入っていない。旧`plot/`フォルダーと、実装済みの`diagram/ts/plot/plot.ts`は別のものとして扱う。
 
 ### CameraBlockの画像取得元（2026-10-15）
 
@@ -221,7 +220,7 @@ AIChatBlockとai-client.tsのwaitAIRequestは、通信がabortを無視する場
 
 ### 現行ツールボックスの注意点
 
-- Editorは型名でPIDBlockをIMUの直後の3番目、AIChatBlockを4番目、SpeechRecognitionBlockを5番目、ObjectDetectionBlockを6番目、ImageCaptionBlockを7番目へ移す。現在のアイコンは26種類。新しい型番号の末尾追加でAIの表示順が変わらないようにしている。
+- Editorは型名でPIDBlockをIMUの直後の3番目、AIChatBlockを4番目、SpeechRecognitionBlockを5番目、ObjectDetectionBlockを6番目、ImageCaptionBlockを7番目へ移す。現在のアイコンは24種類。新しい型番号の末尾追加でAIの表示順が変わらないようにしている。
 - 各ToolItemは32×32のアイコンで、クラス名はツールチップで確認する。縦配置は画面高に応じたスクロール・折返しを実装していない。項目追加時には小さい画面での配置を実際に確認する。
 - 通常のToolItem生成はpointermoveの有無を使い、微小ドラッグの閾値や安全なドロップ領域を網羅していない。
 - 新しいActionBlockをToolItemから生成する分岐と、既存ActionBlockを移動してtopへ自動接続する分岐は別である。近くへ配置すれば自動接続されると仮定しない。
@@ -297,11 +296,11 @@ registerFunctionBlock(UpperTextBlock.name, () => new UpperTextBlock({}));
 
 ## 9. JSON保存・復元・コピー
 
-diagramの保存形式は**ブロックオブジェクトの配列**。plane/movieのversion 3操作形式とは別である。
+diagramの保存形式は**ブロックオブジェクトの配列**。旧uroaのplane/movie用の操作形式は扱わない。
 
 2026-10-14にOpenボタンを追加した。[json-util.ts](../../diagram/ts/json-util.ts)が`/diagram/data-list.json`を取得してファイル名をボタンで表示し、選択した`/diagram/data/<ファイル名>`を取得する。index.tsのloadJsonAndDrawを経由し、ドラッグ＆ドロップと同じ復元・再描画・DOM配置を行う。読込成功でダイアログを閉じ、一覧取得中・読込中・空一覧・エラーを表示する。閉じる・Escape・Clear・pagehide・破棄で通信を中断し、遅れた取得結果は読込へ進めない。JSON復元自体の事前検証は既存loadJsonの範囲であり、未対応形式の扱いは下記の制約を引き継ぐ。
 
-一覧は[vite.config.ts](../../vite.config.ts)のdiagramDataListPluginが`public/diagram/data`直下の通常ファイルから拡張子.jsonの名前を並べて生成する。開発時は同じURLへのGET／HEADに応答し、ビルド時は`dist/diagram/data-list.json`へ出力する。JSONを追加・編集する場所は`public/diagram/data`で、公開一覧とJSONの更新には再ビルド・再デプロイが必要。Firebase Hostingのディレクトリ一覧機能やAPIサーバーは使わない。
+一覧は[vite.config.ts](../../vite.config.ts)のdiagramDataListPluginが`public/diagram/data`直下の通常ファイルから拡張子.jsonの名前を並べて生成する。開発時は同じURLへのGET／HEADに応答し、ビルド時は`dist/diagram/data-list.json`へ出力する。JSONを追加・編集する場所は`public/diagram/data`で、公開一覧とJSONの更新には再ビルド・再デプロイが必要。ホスティングサービスのディレクトリ一覧機能やAPIサーバーは使わない。
 
 | 保存項目 | 現行の内容 |
 |---|---|

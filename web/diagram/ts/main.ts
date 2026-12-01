@@ -1,16 +1,14 @@
 /**
- * diagram専用入口。diagram、game、WebGPU、movieの順に初期化する。
+ * diagram専用入口。文字・翻訳・音声の共通処理とdiagramを初期化する。
  * shared/lifecycle.tsが初期化途中の停止と逆順の破棄を所有する。
- * 子画面への切替はdiagram_util.ts、Start/Stopの連鎖はruntime.tsが担当する。
+ * Start/Stopの連鎖はruntime.ts、Python VMの停止はその購読者が担当する。
  */
-import { cancelSpeech, disposeSpeech } from "@shared/i18n/speech";
+import { cancelSpeech, disposeSpeech, initSpeech } from "@shared/i18n/speech";
 import { msg } from "@shared/core/util";
 import { initDiagram, stopDiagram, disposeDiagram } from './index';
-import { initURL, setOnLeaveModule } from './diagram_util';
-import { setStopChildren } from './runtime';
-import { initGame, stopGame, disposeGame } from '@game';
-import { initMovie, stopMovie, disposeMovie } from '@movie';
-import { initWebGPU, stopWebGPU, disposeWebGPU } from '@webgpu';
+import { initURL } from './diagram_util';
+import { initI18n } from '@shared/i18n/reading';
+import { setIsProof } from '@parser';
 import { AppLifecycle } from '@shared/lifecycle';
 
 export let application: AppLifecycle;
@@ -22,37 +20,22 @@ function boot(): void {
         return;
     }
     initURL();
-    setStopChildren(() => {
-        stopGame();
-        stopMovie();
-        stopWebGPU();
-    });
-    setOnLeaveModule(id => {
-        if (id === 'layer-game') {
-            stopGame();
-        }
-        if (id === 'layer-movie') {
-            stopMovie();
-        }
-        if (id === 'layer-webgpu') {
-            stopWebGPU();
-        }
-    });
     application = new AppLifecycle([
         {
-            init: async () => {},
+            // 文字・翻訳の共有状態とTTSの音声イベントを、編集器を作る前に準備する。
+            init: async () => {
+                await initI18n();
+                // 従来gameの初期化で設定していたCalcBlock／CompareBlockの解析モードを維持する。
+                setIsProof(true);
+                initSpeech();
+            },
             stop: cancelSpeech,
             dispose: () => {
                 window.removeEventListener('pagehide', pagehide);
                 disposeSpeech();
-                setStopChildren(() => {});
-                setOnLeaveModule(() => {});
             },
         },
         { init: initDiagram, stop: stopDiagram, dispose: disposeDiagram },
-        { init: initGame, stop: stopGame, dispose: disposeGame },
-        { init: initWebGPU, stop: stopWebGPU, dispose: disposeWebGPU },
-        { init: initMovie, stop: stopMovie, dispose: disposeMovie },
     ], () => msg('diagram ready'));
     window.uroaApp = application;
     const pagehide = (event: PageTransitionEvent) => {

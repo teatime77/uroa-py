@@ -1,7 +1,7 @@
 /**
  * diagramのキャンバス操作・再描画とブロックの配置・選択を管理する。ブロックはblock.tsとprocedure.ts、保存対象の編集器参照はjson-util.tsで共有する。
  */
-import { assert, msg, MyError, range } from "@shared/core/util";
+import { assert, msg, MyError } from "@shared/core/util";
 import { Vec2 } from "@shared/core/vector";
 import { AbstractCanvas } from "@shared/canvas";
 import { Button, textColor, UI } from "./ui";
@@ -10,7 +10,7 @@ import { ActionBlock, NestBlock } from "./procedure";
 import { Port } from "./port";
 import { incRepaintCount, PortType, setCanvas, theCanvas } from "./diagram_util";
 import { setEditor, theEditor } from "./json-util";
-import { BlockClassCount, geBlockName, makeBlock, stopDiagram } from "./index"
+import { BlockToolIds, geBlockName, makeBlock, stopDiagram } from "./index"
 
 /**
  * 重複する再描画要求をまとめるrequestAnimationFrameの予約ID。
@@ -527,7 +527,7 @@ export class Editor {
     constructor(){
         setEditor(this);
 
-        this.tools = range(BlockClassCount).map(x => new ToolItem(x));
+        this.tools = BlockToolIds.map(x => new ToolItem(x));
         // PIDをIMUの直後へ置き、画面上部から配置できるようにする。
         const pidIndex = this.tools.findIndex(tool => geBlockName(tool.toolIdx) === "PIDBlock");
         if (pidIndex >= 0) {

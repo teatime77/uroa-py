@@ -1,5 +1,5 @@
 /**
- * diagram画面の共有参照・画像・URLと、他モジュールの表示切替を管理する。旧HTTP窓口もここに保持する。
+ * diagram画面の共有参照・画像・URLを管理する。旧HTTP窓口もここに保持する。
  */
 import { $, msg, parseURL } from "@shared/core/util";
 import type { Canvas } from "./canvas";
@@ -168,41 +168,4 @@ export async function sendData(dataToSend : any) : Promise<any> {
         return undefined;
     }
     
-}
-
-/**
- * 現在表示しているアプリのレイヤーID。
- */
-let activeModule = "layer-diagram";
-/**
- * 別レイヤーへの切替直前に、離れるアプリへ終了を通知する処理。
- */
-let onLeaveModule: (moduleId: string) => void = () => {};
-
-/**
- * レイヤー切替前の終了通知先を設定する。
- */
-export function setOnLeaveModule(handler: (moduleId: string) => void): void {
-    onLeaveModule = handler;
-}
-
-/**
- * 現在のレイヤーを終了通知してから、指定レイヤーだけを表示する。
- */
-export function switchActiveModule(moduleId: string) {
-    if (moduleId !== activeModule) onLeaveModule(activeModule);
-    activeModule = moduleId;
-    const ids = ["layer-diagram", "layer-game", "layer-webgpu", "layer-movie"];
-    for (const id of ids) {
-        const layer = document.getElementById(id);
-        if (layer) {
-            if (id === moduleId) {
-                layer.style.display = "block";
-                layer.style.zIndex = "10";
-            } else {
-                layer.style.display = "none";
-                layer.style.zIndex = "0";
-            }
-        }
-    }
 }

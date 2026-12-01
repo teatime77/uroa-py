@@ -1,6 +1,6 @@
 /**
  * 公開入口、HTML/CSSのローカル参照、publicの全実行資産、Open一覧、WorkerとVMを静的照合する。
- * 外部CDN、動的な機器URL、GPU描画、ブラウザー操作、VM実行そのものは検証しない。
+ * 動的な機器URL、ブラウザー操作、VM実行そのものは検証しない。
  */
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
@@ -140,14 +140,6 @@ try {
     }
     await checkList('data', '.json');
     await checkList('python', '.py');
-    // シェーダー・画像の固定URLもソースから照合する。変数を含むURLはpublic全件の照合で補う。
-    const webgpuSources = resolve(root, 'shared/webgpu');
-    for (const name of (await files(webgpuSources)).filter(name => name.endsWith('.ts'))) {
-        const source = await readFile(resolve(webgpuSources, name), 'utf8');
-        for (const match of source.matchAll(/["'`](\/webgpu\/[^"'`$]+)["'`]/g)) {
-            await checkReference('diagram/index.html', match[1]);
-        }
-    }
     // 同梱図が示すPythonソース名もcloneで欠落しないことを確認する。
     for (const name of publicFiles.filter(name => name.startsWith('diagram/data/') && name.endsWith('.json'))) {
         const sample = JSON.parse(await readFile(resolve(dist, name), 'utf8'));
@@ -183,9 +175,10 @@ try {
             errors.push(`Browser worker missing: ${prefix}`);
         }
     }
-    for (const app of ['algebra', 'game', 'movie', 'webgpu', 'plane', 'parser', 'layout']) {
-        if (output.includes(`${app}/index.html`)) {
-            errors.push(`Unneeded application page: ${app}`);
+    // 削除した再生機能の実行資産が、publicやビルド設定から再び混入していないことも確認する。
+    for (const app of ['algebra', 'game', 'movie', 'webgpu', 'firebase', 'plane', 'parser', 'layout']) {
+        if (output.some(name => name.startsWith(`${app}/`))) {
+            errors.push(`Unneeded application assets: ${app}`);
         }
     }
     if (errors.length) {

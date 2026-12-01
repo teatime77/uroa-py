@@ -40,12 +40,6 @@ const icons = [
         '<rect x="5" y="11" width="38" height="22" rx="3"/><circle cx="15" cy="22" r="6"/><circle cx="33" cy="22" r="6"/><path d="M16 33v5m8-5v5m8-5v5M19 40q5 4 10 0"/>'],
     ['ConditionGate', '条件で通す', '#d97706',
         '<path d="M13 12h10a12 12 0 0 1 0 24H13Z M5 18h8M5 30h8M35 24h8"/><path d="m18 24 4 4 7-9" stroke="#15803d"/>'],
-    ['PlayMovieBlock', '教材動画を再生', '#9333ea',
-        '<path d="M8 17h32v23H8Z M8 8h32v9H8Z M13 8l-4 9m13-9-4 9m13-9-4 9m13-9-4 9"/><path d="m21 23 10 6-10 6Z" fill="#f3e8ff"/>'],
-    ['PlayGameBlock', '学習ゲーム', '#9333ea',
-        '<path d="M16 15h16c5 0 7 4 8 10l2 9c1 5-4 7-7 4l-6-6H19l-6 6c-3 3-8 1-7-4l2-9c1-6 3-10 8-10Z"/><path d="M12 24h10m-5-5v10M31 22h.1m4.9 6h.1"/>'],
-    ['PlayWebGPUBlock', 'GPUシミュレーション', '#9333ea',
-        '<rect x="12" y="12" width="24" height="24" rx="3"/><path d="M18 6v6m6-6v6m6-6v6M18 36v6m6-6v6m6-6v6M6 18h6m-6 6h6m-6 6h6M36 18h6m-6 6h6m-6 6h6M18 20l6-3 6 3v8l-6 3-6-3Z M18 20l6 4 6-4m-6 4v7"/>'],
     ['AIChatBlock', 'AIチャット', '#c026d3',
         '<path d="M7 10h34v25H23l-9 7v-7H7Z"/><path d="m24 15 2.5 5.5L32 23l-5.5 2.5L24 31l-2.5-5.5L16 23l5.5-2.5Z" fill="#fae8ff"/><path d="M35 15v4m-2-2h4"/>'],
     ['SpeechRecognitionBlock', '音声認識', '#c026d3',
@@ -69,10 +63,12 @@ for (const [name, label, color, artwork] of icons) {
     await writeFile(resolve(output, `${name}.svg`), svg, 'utf8');
 }
 
-const cards = icons.map(([name, label]) => `<article><div class="samples"><img src="images/toolbox/${name}.svg" width="32" height="32" alt="${label}"><img src="images/toolbox/${name}.svg" width="80" height="80" alt=""></div><h2>${label}</h2><p>${name}</p></article>`).join('\n');
+// PIDとPythonは個別のSVGを保持し、生成対象には含めず一覧へ追加する。
+const gallery = [...icons, ['PIDBlock', 'PID制御'], ['PythonBlock', 'Python']];
+const cards = gallery.map(([name, label]) => `<article><div class="samples"><img src="images/toolbox/${name}.svg" width="32" height="32" alt="${label}"><img src="images/toolbox/${name}.svg" width="80" height="80" alt=""></div><h2>${label}</h2><p>${name}</p></article>`).join('\n');
 await writeFile(resolve(root, 'public/diagram/toolbox-icons.html'), `<!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>diagram ブロックアイコン一覧</title>
 <style>body{margin:0;padding:24px;background:#eef2f6;color:#17384f;font:15px system-ui,sans-serif}h1{font-size:24px;margin:0 0 8px}header p{margin:0 0 24px}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}article{background:white;border:1px solid #d9e2ec;border-radius:12px;padding:16px}.samples{display:flex;align-items:center;justify-content:center;gap:24px;background:#f1f5f9;border-radius:8px;padding:12px}h2{font-size:16px;margin:12px 0 4px}article p{font:12px ui-monospace,monospace;margin:0;overflow-wrap:anywhere}</style></head>
-<body><header><h1>diagram ブロックアイコン</h1><p>全${icons.length}種類。左がToolItem用の32px、右が拡大表示です。</p></header><main>${cards}</main></body></html>
+<body><header><h1>diagram ブロックアイコン</h1><p>全${gallery.length}種類。左がToolItem用の32px、右が拡大表示です。</p></header><main>${cards}</main></body></html>
 `, 'utf8');
 console.log(`Generated ${icons.length} toolbox SVG icons and toolbox-icons.html.`);

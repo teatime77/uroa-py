@@ -9,8 +9,8 @@ diagramによるブロック編集、Pythonの編集・解析・生成・ブラ�
 - 新規・変更仕様は該当するソースコメントへ記述する。ファイル全体の責務だけを先頭に書き、関数固有の仕様は宣言の近くへ置く。複数ファイルの契約は中心となるソースに記載する。
 - `diagram/index.html` と `diagram/ts/main.ts` が専用入口。`shared/lifecycle.ts` が起動・停止・逆順の破棄を担当する。
 - `diagram/ts` がブロック・Python・通信、`diagram/rpc` がRPC定義と生成器、`diagram/python/device.pyi` が機器APIの正本。
-- `shared/core`・`shared/ui`・`shared/i18n`・`shared/canvas.ts` が共通処理。`shared/parser`・`shared/algebra` は数式、`shared/game`・`shared/movie`・`shared/plane`・`shared/webgpu`・`shared/firebase` は再生ブロックの依存。
-- `public` は翻訳、画像、教材、WGSL、Wasm等の実行資産。動的参照もあるのでimportだけで削除を判断しない。movie・game・WebGPUの再生機能を保持する。
+- `shared/core`・`shared/i18n`・`shared/canvas.ts` が共通処理。`shared/parser` はCalcBlock／CompareBlockの数式解析。Python用parserは `diagram/ts/python/parser.ts`。
+- `public/diagram` と `public/i18n` は画像・教材・翻訳・Wasm等の実行資産。動的参照もあるのでimportだけで削除を判断しない。movie・game・WebGPUの再生ブロックと関連機能は削除済み。Python VM・数値カーネル・ESP32通信・CalcBlock・PlotBlock・音声を維持する。
 - 共通処理は通常のTSモジュールに置く。npm workspaceやパッケージへ分割しない。`lib` は旧生成JS用の名前であり手書き処理に使わない。現在の型チェックは `noEmit`。
 
 ## 作業と検証
@@ -20,4 +20,4 @@ diagramによるブロック編集、Pythonの編集・解析・生成・ブラ�
 - 新規の模擬テストは指示があるまで追加・実行しない。機能変更に必要なビルドと静的確認を行う。
 - ESP32はまだ別リポジトリー。生成器のC++対象は `--esp32-dir` で明示する。通常のWebビルドはESP32へ書き込まない。
 - ESP32を変更する別作業では、同リポジトリーのAGENTS.mdとplatformio.iniを読み、現在のdefault_envsを使う。VM資産の再生成は [ビルド手順](docs/build-and-test.md) を参照する。
-- APIキーやパスワードを成果物・保存データ・ログへ追加しない。既存Firebase教材接続の設定を新サービス向けに独断で変更しない。
+- APIキーやパスワードを成果物・保存データ・ログへ追加しない。

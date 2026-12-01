@@ -7,7 +7,7 @@ import { InputTextBlock, InputNumberBlock, CompareBlock, InputRangeBlock, Camera
 import { Canvas, Editor, getTopActions } from "./canvas";
 import { fetchImage, initUI, repaintCount, sendData, startButton, theCanvas, urlOrigin } from "./diagram_util";
 import { saveJson, theEditor, initDiagramOpen } from "./json-util";
-import { IfBlock, InfiniteLoop, TTSBlock, SleepBlock, TriggerGate, ActionBlock, makeBlockByTypeName, PlayMovieBlock, PlayGameBlock, PlayWebGPUBlock } from "./procedure";
+import { IfBlock, InfiniteLoop, TTSBlock, SleepBlock, TriggerGate, ActionBlock, makeBlockByTypeName } from "./procedure";
 import { Block } from "./block"
 import { Port } from "./port";
 import { DeviceConnectionBlock, diagramDevice, initDeviceConnection } from "./ble-wifi/device-connection";
@@ -44,8 +44,11 @@ const listeners = new AbortController();
  */
 let periodicTimer: ReturnType<typeof setTimeout> | undefined;
 
-// 既存の型番号を維持し、PythonBlockは末尾へ追加する。
-export const BlockClassCount = 27;
+/**
+ * ツールボックスへ表示する固定番号。削除した再生ブロックの18〜20は再利用しない。
+ * canvas.tsはこの一覧から配置ツールを作る。保存図はBlock.makeObj()のtypeNameで識別する。
+ */
+export const BlockToolIds = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 21, 22, 23, 24, 25, 26] as const;
 
 /**
  * 保存・ツール表示で使う固定番号から対応するブロックを作る。
@@ -70,9 +73,6 @@ export function makeBlock(idx : number) : Block {
     case 15: return new CalcBlock({});
     case 16: return new UltrasonicDistanceSensorBlock({});
     case 17: return new ConditionGate({});
-    case 18: return new PlayMovieBlock({});
-    case 19: return new PlayGameBlock({});
-    case 20: return new PlayWebGPUBlock({});
     case 21: return new AIChatBlock({});
     case 22: return new SpeechRecognitionBlock({});
     case 23: return new ObjectDetectionBlock({});
@@ -108,9 +108,6 @@ export function geBlockName(idx : number) : string {
     case 15: return "CalcBlock";
     case 16: return "UltrasonicDistanceSensorBlock";
     case 17: return "ConditionGate";
-    case 18: return "PlayMovieBlock";
-    case 19: return "PlayGameBlock";
-    case 20: return "PlayWebGPUBlock";
     case 21: return "AIChatBlock";
     case 22: return "SpeechRecognitionBlock";
     case 23: return "ObjectDetectionBlock";

@@ -1,6 +1,6 @@
 # uroa-py Web
 
-diagram専用の教材環境です。ブロック編集、Pythonの解析・生成、ブラウザーVM、ESP32転送・デバッグを一緒に管理します。movie・game・WebGPUの再生ブロックも維持しています。
+diagram専用の教材環境です。ブロック編集、Pythonの解析・生成、ブラウザーVM、ESP32転送・デバッグを一緒に管理します。Python VMと無関係なmovie・game・WebGPUの再生ブロックは削除しました。
 
 ```powershell
 cd D:/usr/prj/uroa-py/web
@@ -16,12 +16,12 @@ Node.js 22.12以降。ルートURLから `/diagram/index.html` へ検索条件�
 | `diagram/ts` | ブロック、Python、VM Worker、ESP32通信 |
 | `diagram/rpc`、`diagram/python` | RPC・機器APIの正本と生成器 |
 | `shared` | 用途別の通常のTypeScriptモジュール |
-| `public` | 翻訳、教材、画像、WGSL、ブラウザーVM・コンパイラー |
-| `scripts` | 公開成果物確認、アイコン・ライセンス・WebGPU教材生成 |
+| `public` | 翻訳、教材、画像、ブラウザーVM・コンパイラー |
+| `scripts` | 公開成果物確認、アイコン・ライセンス生成 |
 | `docs/diagram` | 既存機能の操作・設計資料。仕様はソースコメントが正本 |
 
 `npm.cmd run verify` で型チェック・公開ビルド・静的確認、`npm.cmd run preview` で `dist/` を配信します。通常のWebビルドにPython・PlatformIO・Emscriptenは不要です。
 
-Firebaseの教材管理、dagreのCDN、音声API、WebGPU、BLE等は従来の外部サービス・ブラウザー能力に依存します。独立化によってこれらの利用先を新規作成・公開したわけではありません。
+音声API、BLE・カメラ、AI通信等はブラウザー能力や外部サービスに依存します。Firebase教材管理、game・movie・WebGPUの初期化・画面・資産は含みません。Plotlyによるグラフ表示とPython数値カーネルのC／Wasm生成は維持しています。
 
 [ビルド手順](docs/build-and-test.md)、[作業案内](AGENTS.md)、[構成](docs/architecture.md)、[独立化の記録](docs/web-independence.md)を参照してください。

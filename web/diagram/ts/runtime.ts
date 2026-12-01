@@ -18,10 +18,6 @@ export let isRunning = false;
  */
 let controller = new AbortController();
 /**
- * 他アプリへ委譲した再生を停止する登録済みの処理。
- */
-let stopChildren: () => void = () => {};
-/**
  * diagram停止時に通知する購読者の集合。
  */
 const stopListeners = new Set<() => void>();
@@ -36,10 +32,6 @@ export function subscribeDiagramStop(listener: () => void): () => void {
     return () => { stopListeners.delete(listener); };
 }
 
-/**
- * diagram停止時に子アプリの再生を止める処理を登録する。
- */
-export function setStopChildren(stop: () => void): void { stopChildren = stop; }
 /**
  * 現在の実行を取り消すAbortSignalを返す。
  */
@@ -69,14 +61,13 @@ export async function runStartFunctions(blocks: readonly Block[]): Promise<void>
 }
 
 /**
- * 実行・待機・音声・子アプリへまとめて停止を通知する。
+ * 実行・待機・音声へ停止を通知する。機器やVMは登録済みの購読者が停止する。
  */
 export function stopDiagram(): void {
     stopFlag = true;
     controller.abort();
     for (const listener of stopListeners) listener();
     cancelSpeech();
-    stopChildren();
 }
 
 /**

@@ -1,4 +1,0 @@
-while(true) {
-    RenderOrbital();
-    yield;
-}

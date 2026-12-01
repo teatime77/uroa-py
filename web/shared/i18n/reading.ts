@@ -1,4 +1,4 @@
-import { $inp, assert, fetchText, isIdentifierLetter, msg, MyError, parseURL, range } from "../core/util.js";
+import { assert, fetchText, msg, MyError, parseURL, range } from "../core/util.js";
 
 let urlOrigin : string;
 let urlParams : Map<string, string>;
@@ -136,50 +136,6 @@ function initLetters(){
     // msg(lowerGreekLetters);
 }
 
-export async function getAllTexts() {
-    const [ origin, , , urlBase ] = parseURL();
-
-    const names = [
-        "parser",
-        "plane",
-        "firebase",
-        "movie"
-    ];
-
-    const texts : string[] = [];
-
-    for(const name of names){
-        const url = `${origin}/lib/${name}/${name}.js`;
-        msg(`js url:${url}`);
-        const text = await fetchText(url);
-
-        for(const quote of [ "'", '"' ]){
-            let start = 0;
-
-            const TT_quote = `TT(${quote}`;
-            while(true){
-
-                const k1 = text.indexOf(TT_quote, start);
-                if(k1 == -1){
-                    break;
-                }
-
-                if(0 < k1 && isIdentifierLetter(text.charAt(k1 - 1))){
-                    start = k1 + 3;
-                    continue;
-                }
-
-                const k2 = text.indexOf(quote, k1 + 3);
-                assert(k2 != -1);
-                const s = text.substring(k1 + 3, k2);
-                texts.push(s);
-                start = k2 + 1;
-            }
-        }
-    }
-
-    return texts;
-}
 
 export function TT(text : string) : string {
     text = text.trim();
@@ -475,16 +431,3 @@ export async function initI18n(){
         msg(`illegal lang code:${textLanguageCode}`);
     }
 }
-
-export async function bodyOnLoad(){
-    await initI18n();
-
-    const texts = await getAllTexts();
-    const text = Array.from(texts.entries()).map(x=>(x[0] + ":" + x[1])).join("\n");
-    msg(`all texts:`);
-    msg(text);
-
-    $inp("all-texts").value = text;
-
-}
-

@@ -1,4 +1,4 @@
-/** diagram・game・図形再生のポインターイベントと破棄を共有する。 */
+/** diagramのポインターイベントと破棄を管理するキャンバス基底。 */
 import { Vec2 } from "@shared/core/vector";
 
 export abstract class AbstractCanvas {
