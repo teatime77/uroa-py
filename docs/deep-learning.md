@@ -380,6 +380,10 @@ ArUcoマーカー検出用CNNや二足歩行ロボットの強化学習モデル
 
 CPU実行版を残しておくと、CUDAやWebGPUで生成したコードの正しさを検証するための基準実装として利用できる。自動微分については数値微分やPyTorchとの比較テストも用意する。
 
+現在は、活性化関数つき全結合層のPython順伝播式から、バッチ化・平均二乗誤差・簡約前の逆伝播IRを作るところまで実装している。解析は[tensor-source.ts](../web/diagram/ts/python/tensor-source.ts)、変換と微分は[tensor-autodiff.ts](../web/diagram/ts/python/tensor-autodiff.ts)、公開入口は[tensor-compiler.ts](../web/diagram/ts/python/tensor-compiler.ts)を参照する。`analyzeLayerBatch`は外部出力勾配から、`analyzeTrainingBatch`は平均損失から逆伝播を作る。層固有の逆伝播式は手書きしない。
+
+[CLIのanalyze](../samples/deep-learning/README.md)でIRをJSONとして確認できる。式の簡約化、導出記録とLaTeX表示、C++生成・CPUでの数値実行は後続の段階とする。既存サンプルの解析と逆伝播IRの保存は確認したが、カーネルの数値実行や数値微分との比較はまだ行っていない。
+
 ## 13. 数式処理・可視化を独立した機能にする
 
 MkFnの[畳み込み層の導出例](../../mkfn/html/ConvolutionalLayer.html)と同様に、順伝播式から自動微分で逆伝播式を導き、式を簡約するまでの過程をLaTeXで表示する。最終式だけでなく途中の導出を、微分器・簡約器の実装と同時に開発する。
@@ -388,7 +392,7 @@ MkFnの[畳み込み層の導出例](../../mkfn/html/ConvolutionalLayer.html)と
 
 | 段階 | 作業 | 完了時に確認すること |
 |---|---|---|
-| 1 | 導出記録とLaTeX／HTML整形のクラス・関数を宣言する | 今回の範囲。記録・表示の実装はまだ行わない |
+| 1 | 導出記録とLaTeX／HTML整形のクラス・関数を宣言する | 宣言済み。記録・表示の実装はまだ行わない |
 | 2 | 微分器・簡約器に導出の記録を追加する | 全結合層の入力・重み・バイアス・活性化前の中間値について、実際に行った変換を追える |
 | 3 | CLIで導出レポートを保存する | 現在予定している数式ファイルに加え、全過程をまとめたderivation.tex・derivation.htmlを出せる |
 | 4 | Web画面から同じレポートを表示する | CLIと同じ記録から段階ごとの数式を閲覧できる |
@@ -397,7 +401,7 @@ MkFnの[畳み込み層の導出例](../../mkfn/html/ConvolutionalLayer.html)と
 
 途中の式は各変換時に記録し、最終式から後で推測して作らない。最初は全結合層と活性化関数・損失を対象とし、旧例の畳み込みの添字変換は畳み込み対応時に追加する。
 
-記録形式と各APIの正本は[tensor-derivation.d.ts](../web/diagram/ts/python/tensor-derivation.d.ts)のコメントに置く。今回は宣言と受渡し用の型だけを追加し、CLIの処理やファイル出力は変更しない。MathJax資産の同梱と読込みも表示の実装段階で行い、外部CDNやHTTPサーバーを前提にしない。
+記録形式と各APIの正本は[tensor-derivation.d.ts](../web/diagram/ts/python/tensor-derivation.d.ts)のコメントに置く。導出表示は宣言と受渡し用の型だけを用意しており、微分器への導出記録やレポート出力はまだ追加していない。MathJax資産の同梱と読込みも表示の実装段階で行い、外部CDNやHTTPサーバーを前提にしない。
 
 ### 13.2 その他の可視化
 

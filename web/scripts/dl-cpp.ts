@@ -1,10 +1,17 @@
-/** 自動生成した層へ実データを設定し、順伝播・損失・逆伝播を呼ぶC++のmainを作る。 */
+/**
+ * @file dl-cpp.ts
+ * @brief 自動生成した層へ実データを設定し、順伝播・損失・逆伝播を呼ぶC++のmainを作る。
+ */
 import type { CppTensorArtifact } from "../diagram/ts/python/tensor-compiler";
 import type { TensorVariable } from "../diagram/ts/python/tensor-ir";
 import type { DeepLearningCase } from "./dl-case";
 import { checkTensorFields, flattenTensorValues } from "./dl-case";
 
-/** 検査済みのfloat32値を、C++のfloatリテラルとして出力する。 */
+/**
+ * @brief 検査済みのfloat32値を、C++のfloatリテラルとして出力する。
+ * @param value 検査済みの有限のfloat32値。
+ * @return 負の0を区別したC++のfloatリテラル。
+ */
 function floatLiteral(value: number): string {
     if (Object.is(value, -0)) {
         return "-0.0f";
@@ -14,9 +21,12 @@ function floatLiteral(value: number): string {
 }
 
 /**
- * CppTensorArtifactの配列対応を使ってmain.cppを作る。層の計算式は一切実装しない。
- * 現在のCLIは出力1個と教師値1個の二乗誤差を扱い、損失側の追加入力を教師値として設定する。
+ * @brief CppTensorArtifactの配列対応を使ってmain.cppを作る。層の計算式は一切実装しない。
+ * @details 現在のCLIは出力1個と教師値1個の二乗誤差を扱い、損失側の追加入力を教師値として設定する。
  * 結果はshapeと平坦化したvaluesを持つoutput、loss、名前別のgradientsをJSONで出力する。
+ * @param artifact 配列の対応と生成済みカーネルを持つC++成果物。
+ * @param data 入力・共有パラメーター・教師値を含む実行条件。
+ * @return 実データを設定して1バッチを実行するmain.cppのソース。
  */
 export function generateCppMain(artifact: CppTensorArtifact, data: DeepLearningCase): string {
     const compilation = artifact.compilation;
@@ -24,6 +34,11 @@ export function generateCppMain(artifact: CppTensorArtifact, data: DeepLearningC
     checkTensorFields(data.inputs, layer.inputs.map(input => input.name), "inputs");
     checkTensorFields(data.parameters, layer.parameters.map(parameter => parameter.name), "parameters");
     const members = new Map(artifact.tensors.map(binding => [binding.tensor, binding.memberName]));
+    /**
+     * @brief 数式の変数を生成済みC++モデルの配列メンバー参照へ変換する。
+     * @param tensor C++の配列メンバー名を求める変数。
+     * @return modelから配列メンバーを参照するC++式。
+     */
     function member(tensor: TensorVariable): string {
         const name = members.get(tensor);
         if (name === undefined) {
@@ -31,6 +46,11 @@ export function generateCppMain(artifact: CppTensorArtifact, data: DeepLearningC
         }
         return "model." + name;
     }
+    /**
+     * @brief 元の配列変数をバッチ化後の変数へ対応付ける。
+     * @param tensor バッチ化前の配列変数。
+     * @return 同じ配列に対応するバッチ化後の変数。
+     */
     function batched(tensor: TensorVariable): TensorVariable {
         const binding = compilation.batch.bindings.find(item => item.original === tensor);
         if (!binding) {
@@ -39,6 +59,12 @@ export function generateCppMain(artifact: CppTensorArtifact, data: DeepLearningC
         return binding.batched;
     }
     const assignments: string[] = [];
+    /**
+     * @brief 外部データを検査し、配列へ初期値を設定するC++の代入文を追加する。
+     * @param tensor 値を設定するバッチ化後または共有の配列。
+     * @param value 設定するスカラーまたは入れ子配列。
+     * @param label エラーへ表示する配列名。
+     */
     function assign(tensor: TensorVariable, value: unknown, label: string): void {
         const values = flattenTensorValues(value, tensor.shape, label);
         assignments.push(`        ${member(tensor)}.values = {${values.map(floatLiteral).join(", ")}};`);

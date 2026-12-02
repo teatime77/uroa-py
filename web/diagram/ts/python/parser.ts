@@ -536,7 +536,15 @@ export class Parser {
                 if (keywordSeen) {
                     this.fail("キーワード引数の後に位置引数は指定できません");
                 }
-                args.push(this.LogicalExpression());
+                const value = this.LogicalExpression();
+                if (this.isToken("for")) {
+                    if (args.length !== 0) {
+                        this.fail("括弧のない生成式は唯一の引数として指定してください");
+                    }
+                    args.push(this.readGenerator(value));
+                    break;
+                }
+                args.push(value);
             }
             if (!this.match(",")) {
                 break;
@@ -544,6 +552,20 @@ export class Parser {
         }
         this.nextToken(")");
         return args;
+    }
+
+    /**
+     * @brief 単一のforを持つ生成式を保持する。数式解析のsum専用で、通常VMでは実行しない。
+     * @details argsは[値の式, 束縛名, 反復対象]。条件・複数for・asyncは初期対象外。
+     * @param value forの前に読み取った、生成する値の式。
+     * @return 値の式・束縛名・反復対象を保持する生成式のApp。
+     */
+    private readGenerator(value: Term): App {
+        this.nextToken("for");
+        const position = this.token.charPos;
+        const target = this.at(new RefVar(this.readName()), position);
+        this.nextToken("in");
+        return this.application("<generator>", [value, target, this.LogicalExpression()], value.charPos);
     }
 
     /**
@@ -622,7 +644,10 @@ export class Parser {
             }
             else {
                 const first = this.LogicalExpression();
-                if (this.match(",")) {
+                if (this.isToken("for")) {
+                    term = this.readGenerator(first);
+                }
+                else if (this.match(",")) {
                     const items = [first];
                     while (!this.isToken(")")) {
                         items.push(this.LogicalExpression());

@@ -1,28 +1,54 @@
-/** CLIへ渡すJSONの読込みと、外部の配列データの形状・float32変換を担当する。 */
+/**
+ * @file dl-case.ts
+ * @brief CLIへ渡すJSONの読込みと、外部の配列データの形状・float32変換を担当する。
+ */
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
-/** 生成する層の選択と、1バッチの再現可能な実行データ。 */
+/**
+ * @brief 生成する層の選択と、1バッチの再現可能な実行データ。
+ */
 export interface DeepLearningCase {
-    /** JSONの位置から解決したPythonファイルの絶対パス。 */
+    /**
+     * @brief JSONの位置から解決したPythonファイルの絶対パス。
+     */
     sourcePath: string;
-    /** Pythonの層クラス名。 */
+    /**
+     * @brief Pythonの層クラス名。
+     */
     className: string;
-    /** selfを除くコンストラクターの整数引数。 */
+    /**
+     * @brief selfを除くコンストラクターの整数引数。
+     */
     constructorArguments: ReadonlyMap<string, number>;
-    /** バッチ件数。 */
+    /**
+     * @brief バッチ件数。
+     */
     batchSize: number;
-    /** 入力フィールド名と、バッチを先頭軸に持つ値。 */
+    /**
+     * @brief 入力フィールド名と、バッチを先頭軸に持つ値。
+     */
     inputs: Record<string, unknown>;
-    /** 共有パラメーター名と値。 */
+    /**
+     * @brief 共有パラメーター名と値。
+     */
     parameters: Record<string, unknown>;
-    /** 損失を接続する出力フィールド名。初期CLIでは1個だけ扱う。 */
+    /**
+     * @brief 損失を接続する出力フィールド名。初期CLIでは1個だけ扱う。
+     */
     outputName: string;
-    /** 出力と同じ形状の教師値。 */
+    /**
+     * @brief 出力と同じ形状の教師値。
+     */
     target: unknown;
 }
 
-/** JSONの辞書を取り出す。配列・null・数値などはこの境界で拒否する。 */
+/**
+ * @brief JSONの辞書を取り出す。配列・null・数値などはこの境界で拒否する。
+ * @param value 辞書として検査するJSON値。
+ * @param label エラーへ表示する項目名。
+ * @return 配列とnullを除くJSONオブジェクト。
+ */
 function record(value: unknown, label: string): Record<string, unknown> {
     if (value === null || typeof value !== "object" || Array.isArray(value)) {
         throw new Error(`${label}にはJSONオブジェクトを指定してください。`);
@@ -30,7 +56,12 @@ function record(value: unknown, label: string): Record<string, unknown> {
     return value as Record<string, unknown>;
 }
 
-/** JSONの空でない文字列を取り出す。 */
+/**
+ * @brief JSONの空でない文字列を取り出す。
+ * @param value 文字列として検査するJSON値。
+ * @param label エラーへ表示する項目名。
+ * @return 空白だけではない文字列。
+ */
 function text(value: unknown, label: string): string {
     if (typeof value !== "string" || value.trim() === "") {
         throw new Error(`${label}には空でない文字列を指定してください。`);
@@ -39,8 +70,10 @@ function text(value: unknown, label: string): string {
 }
 
 /**
- * case.jsonを読み、CLIが所有する設定の型を検査する。
- * sourceはcase.jsonからの相対パス。配列の形状は解析後にflattenTensorValuesで検査する。
+ * @brief case.jsonを読み、CLIが所有する設定の型を検査する。
+ * @details sourceはcase.jsonからの相対パス。配列の形状は解析後にflattenTensorValuesで検査する。
+ * @param path 読み込むcase.jsonのパス。
+ * @return 型を検査し、Pythonソースの絶対パスを解決した実行条件。
  */
 export async function readDeepLearningCase(path: string): Promise<DeepLearningCase> {
     const data = record(JSON.parse(await readFile(path, "utf8")), "case");
@@ -76,7 +109,12 @@ export async function readDeepLearningCase(path: string): Promise<DeepLearningCa
     };
 }
 
-/** 余分なデータや不足を黙って無視せず、解析結果とフィールド名を照合する。 */
+/**
+ * @brief 余分なデータや不足を黙って無視せず、解析結果とフィールド名を照合する。
+ * @param values 入力またはパラメーターの名前と外部データ。
+ * @param names 解析した層から得た、必要な配列フィールド名。
+ * @param label エラーへ表示する入力区分名。
+ */
 export function checkTensorFields(values: Record<string, unknown>, names: readonly string[], label: string): void {
     for (const name of names) {
         if (!Object.hasOwn(values, name)) {
@@ -91,11 +129,20 @@ export function checkTensorFields(values: Record<string, unknown>, names: readon
 }
 
 /**
- * 外部の入れ子配列を固定形状と照合し、行優先のfloat32値へ変換する。
- * スカラーのshape=[]は数値1個を受け取る。float32で非有限になる値もここで拒否する。
+ * @brief 外部の入れ子配列を固定形状と照合し、行優先のfloat32値へ変換する。
+ * @details スカラーのshape=[]は数値1個を受け取る。float32で非有限になる値もここで拒否する。
+ * @param value 数値または固定形状の入れ子配列。
+ * @param shape 必要な各軸長。空配列はスカラー。
+ * @param label エラーへ表示する配列名。
+ * @return 行優先に平坦化し、float32へ丸めた有限の値。
  */
 export function flattenTensorValues(value: unknown, shape: readonly number[], label: string): number[] {
     const values: number[] = [];
+    /**
+     * @brief 入れ子配列の形状と値を検査し、float32値を行優先で追加する。
+     * @param item 現在の軸で検査する配列またはスカラー。
+     * @param axis 形状を照合する現在の軸番号。
+     */
     function append(item: unknown, axis: number): void {
         if (axis === shape.length) {
             if (typeof item !== "number" || !Number.isFinite(Math.fround(item))) {

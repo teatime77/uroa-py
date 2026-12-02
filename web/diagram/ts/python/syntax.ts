@@ -332,8 +332,8 @@ export class App extends Term {
     }
 
     /**
-     * 演算子の結合順と子の優先順位を保って、Appの原文表現を組み立てる。
-     * @returns 必要な括弧を補った演算・呼出し・属性・添字等のソース表現。
+     * @brief 演算子の結合順と子の優先順位を保って、Appの原文表現を組み立てる。
+     * @return 必要な括弧を補った演算・呼出し・属性・添字等のソース表現。
      */
     private source(): string {
         const name = this.fncName;
@@ -347,6 +347,9 @@ export class App extends Term {
             }
             case "()":
                 return `${formatOperand(args[0], 13)}(${args.slice(1).map(arg => arg.toString()).join(", ")})`;
+            case "<generator>":
+                // 数式解析のsum専用。括弧を付け、他の引数との境界も保持する。
+                return `(${args[0]} for ${args[1]} in ${args[2]})`;
             case ".": {
                 // 整数の直後のドットが小数点として読まれることを防ぐ。
                 const base = args[0] instanceof ConstNum ? `(${args[0]})` : formatOperand(args[0], 13);

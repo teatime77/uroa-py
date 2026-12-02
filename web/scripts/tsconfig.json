@@ -1,0 +1,4 @@
+{
+    // VS Codeがscripts内でCLI用設定を発見できるようにする。Node型はブラウザー側へ追加しない。
+    "extends": "../tsconfig.dl-cli.json"
+}
