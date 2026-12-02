@@ -12,6 +12,7 @@ Colabの追加実装は[Colab対応の作業計画](../platforms/colab/implement
 | ディープラーニングのPC用CLI・実行例 | web/scripts/dl-cli.ts・samples/deep-learning/ |
 | 共通C++ Protocol・wire型・codec | runtime/protocol/ |
 | ブラウザーC++ホスト・Wasmビルド | platforms/browser/ |
+| PC用ディープラーニングVMホスト | platforms/pc/include/・platforms/pc/src/ |
 | Colab用C++ホスト・Python所有者・配布成果物 | platforms/colab/（成果物はdist/） |
 | ESP32の起動・設定 | platforms/esp32/app/diagram-control/ |
 | ESP32の機器・BLE・Wi-Fi・transport・Rpc・services | platforms/esp32/lib/ |
@@ -32,7 +33,7 @@ VMとProtocolはC++標準ヘッダーだけを使う既存のライブラリー�
 
 通常の生成・照合はこのリポジトリー内を対象とする。旧--esp32-dir指定は不要であり、RPC生成器は--checkだけを受け取る。Python生成器は既存の個別出力先指定と--json-onlyを保持する。詳細は各生成器のコメントを参照する。
 
-ディープラーニングCLIの操作は[専用案内](../samples/deep-learning/README.md)を参照する。`analyze`でIR・LaTeX・導出HTMLを保存できる。VM接続用のC++・バイトコード生成と同期呼出しAPIも追加したが、ホストへの組込みとビルド・数値実行は未確認。通常CLIの単独C++生成・実行は未実装。
+ディープラーニングCLIの操作は[専用案内](../samples/deep-learning/README.md)を参照する。`analyze`でIR・LaTeX・導出HTMLを保存できる。`generate/run`は[dl-vm.ts](../web/scripts/dl-vm.ts)からPCホストと共有VM・CPUカーネルへ接続する。学習データ設定・数値結果出力は後続作業。C++ビルド・実行は未確認。
 
 ```powershell
 # リポジトリーのルートで生成物の読取り照合

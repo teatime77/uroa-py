@@ -6,6 +6,7 @@
     "include": [
         "scripts/dl-cli.ts",
         "scripts/dl-case.ts",
-        "scripts/dl-cpp.ts"
+        "scripts/dl-cpp.ts",
+        "scripts/dl-vm.ts"
     ]
 }

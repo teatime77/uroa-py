@@ -14,6 +14,9 @@ await build({
     configFile: false,
     root: web,
     publicDir: false,
+    resolve: {
+        alias: { "@shared": resolve(web, "shared") }
+    },
     build: {
         ssr: resolve(web, "scripts/dl-cli.ts"),
         target: "node22",

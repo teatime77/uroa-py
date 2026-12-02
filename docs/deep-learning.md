@@ -382,11 +382,13 @@ CPU実行版を残しておくと、CUDAやWebGPUで生成したコードの正�
 
 現在は、活性化関数つき全結合層のPython順伝播式から、バッチ化・平均二乗誤差・逆伝播IRを作り、簡約と導出表示まで実装している。解析は[tensor-source.ts](../web/diagram/ts/python/tensor-source.ts)、変換と微分は[tensor-autodiff.ts](../web/diagram/ts/python/tensor-autodiff.ts)、公開入口は[tensor-compiler.ts](../web/diagram/ts/python/tensor-compiler.ts)を参照する。`analyzeLayerBatch`は外部出力勾配から、`analyzeTrainingBatch`は平均損失から逆伝播を作る。層固有の逆伝播式は手書きしない。
 
-[CLIのanalyze](../samples/deep-learning/README.md)で簡約前後のIR、LaTeX、導出HTMLを確認できる。簡約は[tensor-simplify.ts](../web/diagram/ts/python/tensor-simplify.ts)、数式整形は[tensor-latex.ts](../web/diagram/ts/python/tensor-latex.ts)が担当する。C++生成・CPUでの数値実行は後続の段階とする。カーネルの数値実行や数値微分との比較はまだ行っていない。
+[CLIのanalyze](../samples/deep-learning/README.md)で簡約前後のIR、LaTeX、導出HTMLを確認できる。簡約は[tensor-simplify.ts](../web/diagram/ts/python/tensor-simplify.ts)、数式整形は[tensor-latex.ts](../web/diagram/ts/python/tensor-latex.ts)が担当する。VM用C++生成とCPU実行への接続も実装したが、C++ビルド・カーネルの数値実行・数値微分との比較はまだ行っていない。
 
 Python VMへの接続は[tensor-vm.ts](../web/diagram/ts/python/tensor-vm.ts)、[tensor-vm-cpp.ts](../web/diagram/ts/python/tensor-vm-cpp.ts)、[tensor_vm.cpp](../runtime/tensor/src/tensor_vm.cpp)に実装した。固定配列の対応、Python制御コードへの変換、VM接続用C++生成、version 8のネイティブ検証・開始、CPUカーネルの同期呼出しを扱う。通常のネイティブ入口はversion 7のままで、登録したCPU集合を使う場合だけstartTensorを使う。既存のブラウザー用KernelApiも維持している。
 
-既存の全結合層サンプルについて、VM用Python・C++ソース・バイトコードの生成、型解析、集合ハッシュの対応まで確認した。C++ビルドとVMでの数値実行は未確認。Windows／Colabホストへの組込み・起動と、通常CLIの単独C++生成・実行は別の作業である。
+既存の全結合層サンプルについて、VM用Python・C++ソース・バイトコードの生成、型解析、集合ハッシュの対応まで確認した。C++ビルドとVMでの数値実行は未確認。Colabへの組込みと、VMを使わない単独C++生成は別の作業である。
+
+PCのVM実行経路は[dl-vm.ts](../web/scripts/dl-vm.ts)、C++ホストは[tensor_program.cpp](../platforms/pc/src/tensor_program.cpp)に実装した。既存CLIのgenerate/runからコード生成・保存、Windows用ビルド、VM実行へ接続した。学習データの設定と数値結果の取得・出力は後続作業とし、現在は初期値0の配列で呼出しを行う。APIの詳細と未対応範囲はソースコメントを参照する。
 
 ## 13. 数式処理・可視化を独立した機能にする
 
