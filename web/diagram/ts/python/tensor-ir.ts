@@ -1,6 +1,6 @@
 /**
  * Pythonの層定義、添字付き数式、バッチ化、自動微分の内部表現の宣言。
- * 宣言のみで実装はなく、既存Parser・VMの実行経路にはまだ接続しない。
+ * 変数・添字のメタデータだけを保持し、既存Parser・VMの実行経路にはまだ接続しない。
  */
 
 /**
@@ -8,7 +8,7 @@
  * shape=[]はスカラー1要素。各軸長と要素数は正の整数かつ2^31-1以下とする。
  * 1件分の配列はバッチ化時に[B,...shape]へ変換する。共有パラメーターの形状は変えない。
  */
-export declare class TensorVariable {
+export class TensorVariable {
     /** Pythonのフィールド名または生成した変数名。C++の識別名とは分離する。 */
     readonly name: string;
     /** 固定の軸長。バッチ化後は物理的な配列の形状を表す。 */
@@ -17,18 +17,25 @@ export declare class TensorVariable {
     readonly charPos: number;
 
     /** 名前・形状・元位置を保持する。形状配列を複製し、その後は変更しない。 */
-    constructor(name: string, shape: readonly number[], charPos: number);
+    constructor(name: string, shape: readonly number[], charPos: number) {
+        this.name = name;
+        this.shape = [...shape];
+        this.charPos = charPos;
+    }
 }
 
 /** 自由添字または総和の束縛添字。同名でもインスタンスが異なれば別の添字とする。 */
-export declare class IndexVariable {
+export class IndexVariable {
     /** 数式表示に用いる添字名。 */
     readonly name: string;
     /** 0以上extent未満を走る、正の整数の範囲。 */
     readonly extent: number;
 
     /** 添字名と固定の範囲を保持する。 */
-    constructor(name: string, extent: number);
+    constructor(name: string, extent: number) {
+        this.name = name;
+        this.extent = extent;
+    }
 }
 
 /** フレームワークが計算と微分の規則を持つ単項関数。利用者による導関数の指定は不要。 */

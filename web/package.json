@@ -12,6 +12,8 @@
         "build:colab": "npm run build:all && node scripts/build-colab.mjs",
         "check:colab": "node scripts/check-colab.mjs",
         "verify:colab": "npm run build:colab && npm run check:colab",
+        "build:dl-cli": "npm run typecheck:dl-cli && node scripts/build-dl-cli.mjs",
+        "typecheck:dl-cli": "tsc --noEmit -p tsconfig.dl-cli.json",
         "generate:rpc": "node diagram/rpc/generate.mjs",
         "check:rpc": "node diagram/rpc/generate.mjs --check",
         "typecheck": "tsc --noEmit -p tsconfig.json"

@@ -11,8 +11,8 @@ namespace uroa::tensor {
      * @brief 固定形状のfloat32配列を所有する。
      * @details 行優先で最後の軸が連続する。shapeが空ならスカラー1要素。
      * モデル固有の配列とforward・loss・backwardは、Pythonの層定義から生成する。
-     * 生成の契約はweb/diagram/ts/python/tensor-compiler.d.tsのCppKernelGeneratorを参照する。
-     * この配列はVMのヒープ・GPUとは共有しない。本ファイルは宣言のみで実装はまだない。
+     * 生成の契約はweb/diagram/ts/python/tensor-compiler.tsのCppKernelGeneratorを参照する。
+     * この配列はVMのヒープ・GPUとは共有しない。確保の実装はsrc/tensor.cppに置く。
      */
     class Tensor {
     public:

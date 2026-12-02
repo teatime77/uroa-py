@@ -1,0 +1,18 @@
+{
+    "source": "fully-connected.py",
+    "class": "FullyConnectedLayer",
+    "constructor": {
+        "input_size": 2,
+        "output_size": 2
+    },
+    "batch": 2,
+    "inputs": {
+        "x": [[1, 2], [3, 4]]
+    },
+    "parameters": {
+        "w": [[0.1, 0.2], [0.3, 0.4]],
+        "b": [0, 0]
+    },
+    "output": "y",
+    "target": [[0, 1], [1, 0]]
+}

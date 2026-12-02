@@ -8,6 +8,8 @@ Colabの追加実装は[Colab対応の作業計画](../platforms/colab/implement
 |---|---|
 | Web・Python解析・バイトコード生成・Worker | web/ |
 | 共有C++ VM・heap・NumPy・bytecode形式・device API | runtime/vm/ |
+| 数値カーネルが所有する共通CPU配列 | runtime/tensor/ |
+| ディープラーニングのPC用CLI・実行例 | web/scripts/dl-cli.ts・samples/deep-learning/ |
 | 共通C++ Protocol・wire型・codec | runtime/protocol/ |
 | ブラウザーC++ホスト・Wasmビルド | platforms/browser/ |
 | Colab用C++ホスト・Python所有者・配布成果物 | platforms/colab/（成果物はdist/） |
@@ -26,8 +28,11 @@ VMとProtocolはC++標準ヘッダーだけを使う既存のライブラリー�
 | web/diagram/python/device.pyiと生成器 | Webのdevice-api.json、runtime/vmのdevice_api.generated.h/.cpp |
 | platforms/browser/build.py | 指定した出力先のpython-vm.mjs・python-vm.wasm・assets.json等 |
 | web/scripts/build-colab.mjs | platforms/colab/distの単一HTML、ノートブック、同梱ソースZIP |
+| web/scripts/build-dl-cli.mjs | web/tmp/dl-cli.mjs（Node.js用CLI、Git除外） |
 
 通常の生成・照合はこのリポジトリー内を対象とする。旧--esp32-dir指定は不要であり、RPC生成器は--checkだけを受け取る。Python生成器は既存の個別出力先指定と--json-onlyを保持する。詳細は各生成器のコメントを参照する。
+
+ディープラーニングCLIの操作は[専用案内](../samples/deep-learning/README.md)を参照する。数式処理は未実装エラーを送出する段階であり、コード生成・カーネル実行が完成した状態ではない。
 
 ```powershell
 # リポジトリーのルートで生成物の読取り照合

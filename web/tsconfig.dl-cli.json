@@ -1,0 +1,11 @@
+{
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "types": ["node", "vite/client"]
+    },
+    "include": [
+        "scripts/dl-cli.ts",
+        "scripts/dl-case.ts",
+        "scripts/dl-cpp.ts"
+    ]
+}
