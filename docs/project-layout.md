@@ -9,6 +9,7 @@ Colabの追加実装は[Colab対応の作業計画](../platforms/colab/implement
 | Web・Python解析・バイトコード生成・Worker | web/ |
 | 共有C++ VM・heap・NumPy・bytecode形式・device API | runtime/vm/ |
 | 数値カーネルが所有する共通CPU配列 | runtime/tensor/ |
+| Tensor IR・数式解析・自動微分・簡約・導出表示・VM接続 | web/diagram/ts/python/tensor/ |
 | ディープラーニングのPC用CLI・実行例 | web/scripts/dl-cli.ts・samples/deep-learning/ |
 | 共通C++ Protocol・wire型・codec | runtime/protocol/ |
 | ブラウザーC++ホスト・Wasmビルド | platforms/browser/ |

@@ -7,10 +7,10 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
     analyzeTrainingBatch, createSquaredErrorLoss, formatTensorMath, parseLayerSource, TensorSimplifier
-} from "../diagram/ts/python/tensor-compiler";
-import type { TensorCompilation } from "../diagram/ts/python/tensor-compiler";
-import { IndexVariable, TensorVariable } from "../diagram/ts/python/tensor-ir";
-import { TensorDerivationRecorder, TensorDerivationRenderer } from "../diagram/ts/python/tensor-derivation";
+} from "../diagram/ts/python/tensor/tensor-compiler";
+import type { TensorCompilation } from "../diagram/ts/python/tensor/tensor-compiler";
+import { IndexVariable, TensorVariable } from "../diagram/ts/python/tensor/tensor-ir";
+import { TensorDerivationRecorder, TensorDerivationRenderer } from "../diagram/ts/python/tensor/tensor-derivation";
 import { readDeepLearningCase } from "./dl-case";
 import { DeepLearningVmRunner } from "./dl-vm";
 

@@ -323,7 +323,7 @@ $$
 | モデル固有のデータ | 層のフィールドと勾配の宣言も生成 | Pythonの層定義と微分結果から、配列メンバーとカーネルを生成する宣言 |
 | 実装状態 | 生成器と保存済み生成物がある | CLI、CPU配列、解析・微分・簡約、LaTeX・導出HTMLの出力を実装済み。C++生成・数値実行は未実装 |
 
-uroa-py側の参照先は、[数式IR](../web/diagram/ts/python/tensor-ir.ts)、[解析・微分・生成の入口](../web/diagram/ts/python/tensor-compiler.ts)、[共通C++配列の宣言](../runtime/tensor/include/tensor.h)、[CLIの操作案内](../samples/deep-learning/README.md)。これらの仕様はそれぞれのソースコメントを正本とし、この文書は旧ソースとの対応を読むために使う。
+uroa-py側の参照先は、[数式IR](../web/diagram/ts/python/tensor/tensor-ir.ts)、[解析・微分・生成の入口](../web/diagram/ts/python/tensor/tensor-compiler.ts)、[共通C++配列の宣言](../runtime/tensor/include/tensor.h)、[CLIの操作案内](../samples/deep-learning/README.md)。これらの仕様はそれぞれのソースコメントを正本とし、この文書は旧ソースとの対応を読むために使う。
 
 ## 16. 確認範囲
 

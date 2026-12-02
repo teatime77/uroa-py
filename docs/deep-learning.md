@@ -380,11 +380,11 @@ ArUcoマーカー検出用CNNや二足歩行ロボットの強化学習モデル
 
 CPU実行版を残しておくと、CUDAやWebGPUで生成したコードの正しさを検証するための基準実装として利用できる。自動微分については数値微分やPyTorchとの比較テストも用意する。
 
-現在は、活性化関数つき全結合層のPython順伝播式から、バッチ化・平均二乗誤差・逆伝播IRを作り、簡約と導出表示まで実装している。解析は[tensor-source.ts](../web/diagram/ts/python/tensor-source.ts)、変換と微分は[tensor-autodiff.ts](../web/diagram/ts/python/tensor-autodiff.ts)、公開入口は[tensor-compiler.ts](../web/diagram/ts/python/tensor-compiler.ts)を参照する。`analyzeLayerBatch`は外部出力勾配から、`analyzeTrainingBatch`は平均損失から逆伝播を作る。層固有の逆伝播式は手書きしない。
+現在は、活性化関数つき全結合層のPython順伝播式から、バッチ化・平均二乗誤差・逆伝播IRを作り、簡約と導出表示まで実装している。解析は[tensor-source.ts](../web/diagram/ts/python/tensor/tensor-source.ts)、変換と微分は[tensor-autodiff.ts](../web/diagram/ts/python/tensor/tensor-autodiff.ts)、公開入口は[tensor-compiler.ts](../web/diagram/ts/python/tensor/tensor-compiler.ts)を参照する。`analyzeLayerBatch`は外部出力勾配から、`analyzeTrainingBatch`は平均損失から逆伝播を作る。層固有の逆伝播式は手書きしない。
 
-[CLIのanalyze](../samples/deep-learning/README.md)で簡約前後のIR、LaTeX、導出HTMLを確認できる。簡約は[tensor-simplify.ts](../web/diagram/ts/python/tensor-simplify.ts)、数式整形は[tensor-latex.ts](../web/diagram/ts/python/tensor-latex.ts)が担当する。VM用C++生成とCPU実行への接続も実装したが、C++ビルド・カーネルの数値実行・数値微分との比較はまだ行っていない。
+[CLIのanalyze](../samples/deep-learning/README.md)で簡約前後のIR、LaTeX、導出HTMLを確認できる。簡約は[tensor-simplify.ts](../web/diagram/ts/python/tensor/tensor-simplify.ts)、数式整形は[tensor-latex.ts](../web/diagram/ts/python/tensor/tensor-latex.ts)が担当する。VM用C++生成とCPU実行への接続も実装したが、C++ビルド・カーネルの数値実行・数値微分との比較はまだ行っていない。
 
-Python VMへの接続は[tensor-vm.ts](../web/diagram/ts/python/tensor-vm.ts)、[tensor-vm-cpp.ts](../web/diagram/ts/python/tensor-vm-cpp.ts)、[tensor_vm.cpp](../runtime/tensor/src/tensor_vm.cpp)に実装した。固定配列の対応、Python制御コードへの変換、VM接続用C++生成、version 8のネイティブ検証・開始、CPUカーネルの同期呼出しを扱う。通常のネイティブ入口はversion 7のままで、登録したCPU集合を使う場合だけstartTensorを使う。既存のブラウザー用KernelApiも維持している。
+Python VMへの接続は[tensor-vm.ts](../web/diagram/ts/python/tensor/tensor-vm.ts)、[tensor-vm-cpp.ts](../web/diagram/ts/python/tensor/tensor-vm-cpp.ts)、[tensor_vm.cpp](../runtime/tensor/src/tensor_vm.cpp)に実装した。固定配列の対応、Python制御コードへの変換、VM接続用C++生成、version 8のネイティブ検証・開始、CPUカーネルの同期呼出しを扱う。通常のネイティブ入口はversion 7のままで、登録したCPU集合を使う場合だけstartTensorを使う。既存のブラウザー用KernelApiも維持している。
 
 既存の全結合層サンプルについて、VM用Python・C++ソース・バイトコードの生成、型解析、集合ハッシュの対応まで確認した。C++ビルドとVMでの数値実行は未確認。Colabへの組込みと、VMを使わない単独C++生成は別の作業である。
 
@@ -407,7 +407,7 @@ MkFnの[畳み込み層の導出例](../../mkfn/html/ConvolutionalLayer.html)と
 
 途中の式は各変換時に記録し、最終式から後で推測して作らない。最初は全結合層と活性化関数・損失を対象とし、旧例の畳み込みの添字変換は畳み込み対応時に追加する。
 
-記録形式と各APIの正本は[tensor-derivation.ts](../web/diagram/ts/python/tensor-derivation.ts)のコメントに置く。MathJaxを同梱する案から、追加資産を必要としないMathML表示に変更した。HTMLを直接開いて数式を閲覧し、併記したLaTeXをコピーできる。外部CDNやHTTPサーバーは使わない。
+記録形式と各APIの正本は[tensor-derivation.ts](../web/diagram/ts/python/tensor/tensor-derivation.ts)のコメントに置く。MathJaxを同梱する案から、追加資産を必要としないMathML表示に変更した。HTMLを直接開いて数式を閲覧し、併記したLaTeXをコピーできる。外部CDNやHTTPサーバーは使わない。
 
 ### 13.2 その他の可視化
 

@@ -63,17 +63,17 @@ HTMLの表示にはブラウザー標準のMathMLを使い、MathJax・外部CDN
 - [dl-vm.ts](../../web/scripts/dl-vm.ts)：VM用Python・C++・バイトコード生成と、保存・ビルド・起動。
 - [tensor_program.cpp](../../platforms/pc/src/tensor_program.cpp)：共有VMとCPU集合の登録・同期実行・停止。
 - [dl-cpp.ts](../../web/scripts/dl-cpp.ts)：従来のVMを使わないC++経路用。現在のCLIからは呼ばない。
-- [tensor-source.ts](../../web/diagram/ts/python/tensor-source.ts)：Pythonの層・順伝播・純粋スカラー関数の解析。
-- [tensor-autodiff.ts](../../web/diagram/ts/python/tensor-autodiff.ts)：バッチ化、損失、逆モード自動微分。
-- [tensor-simplify.ts](../../web/diagram/ts/python/tensor-simplify.ts)：定数・同類項・総和の簡約と定数伝播。
-- [tensor-latex.ts](../../web/diagram/ts/python/tensor-latex.ts)：共通IRのLaTeX・MathML整形。
-- [tensor-derivation.ts](../../web/diagram/ts/python/tensor-derivation.ts)：導出の記録とLaTeX・HTMLレポート。
-- [tensor-compiler.ts](../../web/diagram/ts/python/tensor-compiler.ts)：数式処理の公開入口。VMを使わない旧C++生成経路は未実装。
+- [tensor-source.ts](../../web/diagram/ts/python/tensor/tensor-source.ts)：Pythonの層・順伝播・純粋スカラー関数の解析。
+- [tensor-autodiff.ts](../../web/diagram/ts/python/tensor/tensor-autodiff.ts)：バッチ化、損失、逆モード自動微分。
+- [tensor-simplify.ts](../../web/diagram/ts/python/tensor/tensor-simplify.ts)：定数・同類項・総和の簡約と定数伝播。
+- [tensor-latex.ts](../../web/diagram/ts/python/tensor/tensor-latex.ts)：共通IRのLaTeX・MathML整形。
+- [tensor-derivation.ts](../../web/diagram/ts/python/tensor/tensor-derivation.ts)：導出の記録とLaTeX・HTMLレポート。
+- [tensor-compiler.ts](../../web/diagram/ts/python/tensor/tensor-compiler.ts)：数式処理の公開入口。VMを使わない旧C++生成経路は未実装。
 - [tensor.cpp](../../runtime/tensor/src/tensor.cpp)：CPU配列の確保。
 
 ## Python VMとの接続API
 
-[tensor-vm.ts](../../web/diagram/ts/python/tensor-vm.ts)の`createTensorVmLayer`で簡約済みの数式から配列とカーネル引数を決め、`TensorVmCompiler`の`createModule`・`analyze`・`generateCpp`・`generateBytecode`を使う。C++生成は[専用生成器](../../web/diagram/ts/python/tensor-vm-cpp.ts)が担当する。Node.jsから`analyze`を使う場合は、`readDeviceApi`で読んだ`web/public/diagram/device/device-api.json`の定義を第3引数へ渡す。
+[tensor-vm.ts](../../web/diagram/ts/python/tensor/tensor-vm.ts)の`createTensorVmLayer`で簡約済みの数式から配列とカーネル引数を決め、`TensorVmCompiler`の`createModule`・`analyze`・`generateCpp`・`generateBytecode`を使う。C++生成は[専用生成器](../../web/diagram/ts/python/tensor/tensor-vm-cpp.ts)が担当する。Node.jsから`analyze`を使う場合は、`readDeviceApi`で読んだ`web/public/diagram/device/device-api.json`の定義を第3引数へ渡す。
 
 生成したPythonは入力・重み・教師値・保存値・勾配の配列をVM上に確保し、順伝播・損失・逆伝播を`launch`で同期呼出しする。C++は配列の借用領域へ直接読み書きする。ヘッダーは`tensor_model_vm.h`として保存し、対応するC++ソースと[runtime/tensor/src/tensor_vm.cpp](../../runtime/tensor/src/tensor_vm.cpp)をホストへリンクする。VMとtensorの両includeディレクトリーを指定する。
 

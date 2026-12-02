@@ -4,14 +4,14 @@
  * @details 数式の解析・微分・簡約は既存処理を使い、このファイルは実行接続だけを扱う。
  * カーネルと登録表はC++ソースとして返す。ホストのビルド・起動は呼出し元が担当する。
  */
-import { App, BlockStatement, ClassDefinition, ConstNum, Fn, KeywordArgument, Module, RefVar, Term } from "./syntax";
-import { analyzePython, resolvePython } from "./semantic";
-import type { DeviceApi, PythonAnalysis } from "./semantic";
-import type { PythonKernelFunction } from "./kernel";
-import { parsePython } from "./parser";
+import { App, BlockStatement, ClassDefinition, ConstNum, Fn, KeywordArgument, Module, RefVar, Term } from "../syntax";
+import { analyzePython, resolvePython } from "../semantic";
+import type { DeviceApi, PythonAnalysis } from "../semantic";
+import type { PythonKernelFunction } from "../kernel";
+import { parsePython } from "../parser";
 import { parseLayerDefinition } from "./tensor-source";
-import { generateCpuBytecode } from "./bytecode";
-import type { NumericKernelEntry } from "./kernel-c";
+import { generateCpuBytecode } from "../bytecode";
+import type { NumericKernelEntry } from "../kernel-c";
 import type { TensorCompilation } from "./tensor-compiler";
 import type { TensorExpression, TensorFunction, TensorVariable } from "./tensor-ir";
 import { generateTensorVmCpp } from "./tensor-vm-cpp";
@@ -285,7 +285,7 @@ export class TensorVmCompiler {
         if (!init) {
             throw new SyntaxError("層の__init__がありません");
         }
-        const nodes: import("./syntax").AbstractSyntaxNode[] = [];
+        const nodes: import("../syntax").AbstractSyntaxNode[] = [];
         module.getAll(nodes);
         for (const node of nodes) {
             if (node instanceof App && node.fncName === layer.className) {
@@ -312,15 +312,15 @@ export class TensorVmCompiler {
         if (module.source === undefined) {
             throw new SyntaxError("層の変換には元ソースを保持したモジュールが必要です");
         }
-        const replacements = new Map<import("./syntax").Statement, string>([[definition, lines.join("\n") + "\n\n"]]);
+        const replacements = new Map<import("../syntax").Statement, string>([[definition, lines.join("\n") + "\n\n"]]);
         const forward = definition.block.statements.find(statement => statement instanceof Fn && statement.name === "forward");
-        const formulaNodes: import("./syntax").AbstractSyntaxNode[] = [];
+        const formulaNodes: import("../syntax").AbstractSyntaxNode[] = [];
         forward?.getAll(formulaNodes);
         for (const helper of module.fns) {
             if (!formulaNodes.some(node => node instanceof App && node.fncName === helper.name)) {
                 continue;
             }
-            const outside: import("./syntax").AbstractSyntaxNode[] = [];
+            const outside: import("../syntax").AbstractSyntaxNode[] = [];
             for (const statement of module.block.statements) {
                 if (statement !== definition && statement !== helper) {
                     statement.getAll(outside);
@@ -343,7 +343,7 @@ export class TensorVmCompiler {
         const hasImport = module.block.statements.some(statement => statement.keyword === "import"
             && statement.imports.some(item => item.name === "numpy" && item.alias === "np"));
         const result = parsePython((hasImport ? "" : "import numpy as np\n\n") + text + "\n");
-        const generatedNodes: import("./syntax").AbstractSyntaxNode[] = [];
+        const generatedNodes: import("../syntax").AbstractSyntaxNode[] = [];
         result.getAll(generatedNodes);
         for (const node of generatedNodes) {
             if (node instanceof App && node.fncName === layer.className && node.args.some(argument => argument instanceof KeywordArgument)) {

@@ -5,14 +5,14 @@
 import { spawn } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
-import { analyzeTrainingBatch, createSquaredErrorLoss, parseLayerSource, TensorSimplifier } from "../diagram/ts/python/tensor-compiler";
-import { TensorVariable } from "../diagram/ts/python/tensor-ir";
+import { analyzeTrainingBatch, createSquaredErrorLoss, parseLayerSource, TensorSimplifier } from "../diagram/ts/python/tensor/tensor-compiler";
+import { TensorVariable } from "../diagram/ts/python/tensor/tensor-ir";
 import { parsePython } from "../diagram/ts/python/parser";
 import { ClassDefinition, Fn } from "../diagram/ts/python/syntax";
 import { readDeviceApi } from "../diagram/ts/python/semantic";
 import type { DeviceApi } from "../diagram/ts/python/semantic";
-import { createTensorVmLayer, TensorVmCompiler } from "../diagram/ts/python/tensor-vm";
-import type { TensorVmAnalysis, TensorVmCppArtifact } from "../diagram/ts/python/tensor-vm";
+import { createTensorVmLayer, TensorVmCompiler } from "../diagram/ts/python/tensor/tensor-vm";
+import type { TensorVmAnalysis, TensorVmCppArtifact } from "../diagram/ts/python/tensor/tensor-vm";
 import { readDeepLearningCase } from "./dl-case";
 import type { DeepLearningCase } from "./dl-case";
 

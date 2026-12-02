@@ -2,11 +2,11 @@
  * @file tensor-source.ts
  * @brief Python構文木から固定形状の添字付き数式を作る。Pythonコード自体は実行しない。
  */
-import { parsePython } from "./parser";
+import { parsePython } from "../parser";
 import {
     App, CallStatement, ClassDefinition, ConstNum, Fn, ForStatement, KeywordArgument,
     RefVar, ReturnStatement, Statement, Term, indexOpr
-} from "./syntax";
+} from "../syntax";
 import { IndexVariable, TensorVariable } from "./tensor-ir";
 import type { LayerDefinition, TensorEquation, TensorExpression, TensorFunction, TensorScalarFunction } from "./tensor-ir";
 

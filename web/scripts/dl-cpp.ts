@@ -2,8 +2,8 @@
  * @file dl-cpp.ts
  * @brief 自動生成した層へ実データを設定し、順伝播・損失・逆伝播を呼ぶC++のmainを作る。
  */
-import type { CppTensorArtifact } from "../diagram/ts/python/tensor-compiler";
-import type { TensorVariable } from "../diagram/ts/python/tensor-ir";
+import type { CppTensorArtifact } from "../diagram/ts/python/tensor/tensor-compiler";
+import type { TensorVariable } from "../diagram/ts/python/tensor/tensor-ir";
 import type { DeepLearningCase } from "./dl-case";
 import { checkTensorFields, flattenTensorValues } from "./dl-case";
 

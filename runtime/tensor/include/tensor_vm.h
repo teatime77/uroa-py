@@ -60,7 +60,7 @@ namespace uroa::tensor {
 
     /**
      * @brief 同じ生成結果に属するCPUカーネルの不変の登録表。
-     * @details web/diagram/ts/python/tensor-vm.tsのTensorVmCppArtifactに対応する。
+     * @details web/diagram/ts/python/tensor/tensor-vm.tsのTensorVmCppArtifactに対応する。
      * WindowsまたはColabのホストへ静的リンクし、動的ライブラリーの読込みやJITは行わない。
      */
     struct VmTensorKernelSet {

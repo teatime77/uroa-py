@@ -4,7 +4,7 @@
  * @details 解析はtensor-source.ts、微分はtensor-autodiff.ts、簡約はtensor-simplify.ts、表示はtensor-latex.tsが担当する。
  */
 import { TensorVariable } from "./tensor-ir";
-import type { NumericKernelProgram } from "./kernel-ir";
+import type { NumericKernelProgram } from "../kernel-ir";
 import type { TensorDerivationRecorder, TensorDerivationReport } from "./tensor-derivation";
 import type { BatchedTensorFunction, DifferentiatedFunction, LayerDefinition, TensorFunction } from "./tensor-ir";
 import { batchTensorFunction, batchMeanLoss, composeTensorFunctions, ReverseModeDifferentiator } from "./tensor-autodiff";
