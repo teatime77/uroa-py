@@ -32,7 +32,7 @@ VMとProtocolはC++標準ヘッダーだけを使う既存のライブラリー�
 
 通常の生成・照合はこのリポジトリー内を対象とする。旧--esp32-dir指定は不要であり、RPC生成器は--checkだけを受け取る。Python生成器は既存の個別出力先指定と--json-onlyを保持する。詳細は各生成器のコメントを参照する。
 
-ディープラーニングCLIの操作は[専用案内](../samples/deep-learning/README.md)を参照する。Pythonの順伝播式の解析・バッチ化・自動微分まで実装し、`analyze`で簡約前のIRを保存できる。数式簡約・LaTeX表示・C++生成・カーネル実行は未実装。
+ディープラーニングCLIの操作は[専用案内](../samples/deep-learning/README.md)を参照する。Pythonの順伝播式の解析・バッチ化・自動微分・簡約まで実装し、`analyze`でIR・LaTeX・導出HTMLを保存できる。C++生成・カーネル実行は未実装。
 
 ```powershell
 # リポジトリーのルートで生成物の読取り照合

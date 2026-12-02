@@ -380,9 +380,9 @@ ArUcoマーカー検出用CNNや二足歩行ロボットの強化学習モデル
 
 CPU実行版を残しておくと、CUDAやWebGPUで生成したコードの正しさを検証するための基準実装として利用できる。自動微分については数値微分やPyTorchとの比較テストも用意する。
 
-現在は、活性化関数つき全結合層のPython順伝播式から、バッチ化・平均二乗誤差・簡約前の逆伝播IRを作るところまで実装している。解析は[tensor-source.ts](../web/diagram/ts/python/tensor-source.ts)、変換と微分は[tensor-autodiff.ts](../web/diagram/ts/python/tensor-autodiff.ts)、公開入口は[tensor-compiler.ts](../web/diagram/ts/python/tensor-compiler.ts)を参照する。`analyzeLayerBatch`は外部出力勾配から、`analyzeTrainingBatch`は平均損失から逆伝播を作る。層固有の逆伝播式は手書きしない。
+現在は、活性化関数つき全結合層のPython順伝播式から、バッチ化・平均二乗誤差・逆伝播IRを作り、簡約と導出表示まで実装している。解析は[tensor-source.ts](../web/diagram/ts/python/tensor-source.ts)、変換と微分は[tensor-autodiff.ts](../web/diagram/ts/python/tensor-autodiff.ts)、公開入口は[tensor-compiler.ts](../web/diagram/ts/python/tensor-compiler.ts)を参照する。`analyzeLayerBatch`は外部出力勾配から、`analyzeTrainingBatch`は平均損失から逆伝播を作る。層固有の逆伝播式は手書きしない。
 
-[CLIのanalyze](../samples/deep-learning/README.md)でIRをJSONとして確認できる。式の簡約化、導出記録とLaTeX表示、C++生成・CPUでの数値実行は後続の段階とする。既存サンプルの解析と逆伝播IRの保存は確認したが、カーネルの数値実行や数値微分との比較はまだ行っていない。
+[CLIのanalyze](../samples/deep-learning/README.md)で簡約前後のIR、LaTeX、導出HTMLを確認できる。簡約は[tensor-simplify.ts](../web/diagram/ts/python/tensor-simplify.ts)、数式整形は[tensor-latex.ts](../web/diagram/ts/python/tensor-latex.ts)が担当する。C++生成・CPUでの数値実行は後続の段階とする。カーネルの数値実行や数値微分との比較はまだ行っていない。
 
 ## 13. 数式処理・可視化を独立した機能にする
 
@@ -392,16 +392,16 @@ MkFnの[畳み込み層の導出例](../../mkfn/html/ConvolutionalLayer.html)と
 
 | 段階 | 作業 | 完了時に確認すること |
 |---|---|---|
-| 1 | 導出記録とLaTeX／HTML整形のクラス・関数を宣言する | 宣言済み。記録・表示の実装はまだ行わない |
-| 2 | 微分器・簡約器に導出の記録を追加する | 全結合層の入力・重み・バイアス・活性化前の中間値について、実際に行った変換を追える |
-| 3 | CLIで導出レポートを保存する | 現在予定している数式ファイルに加え、全過程をまとめたderivation.tex・derivation.htmlを出せる |
+| 1 | 導出記録とLaTeX／HTML整形を実装する | 実装済み。HTMLはブラウザー標準のMathMLで表示する |
+| 2 | 微分器・簡約器に導出の記録を追加する | 実装済み。各使用箇所の連鎖律・局所微分・添字変換、寄与の合計と最終簡約を追える |
+| 3 | CLIで導出レポートを保存する | 実装済み。analyzeでderivation.tex・derivation.htmlを保存する |
 | 4 | Web画面から同じレポートを表示する | CLIと同じ記録から段階ごとの数式を閲覧できる |
 
-記録する過程は、連鎖律による方程式、順伝播の定義式の代入、置換式・添字の簡約、局所的な微分計算、その結果の簡約、複数の使用箇所からの寄与の合計、合計の最終簡約とする。最終の逆伝播一覧は、C++生成へ渡す数式と対応させる。
+現在記録する過程は、使用箇所ごとの連鎖律と局所微分、勾配の添字への対応付けと総和、複数の寄与の合計、その最終簡約とする。中間値を参照する式は維持し、一般的な定義式の展開や実施していない簡約段階は記録しない。最終の逆伝播一覧は、今後C++生成へ渡す数式と対応させる。
 
 途中の式は各変換時に記録し、最終式から後で推測して作らない。最初は全結合層と活性化関数・損失を対象とし、旧例の畳み込みの添字変換は畳み込み対応時に追加する。
 
-記録形式と各APIの正本は[tensor-derivation.d.ts](../web/diagram/ts/python/tensor-derivation.d.ts)のコメントに置く。導出表示は宣言と受渡し用の型だけを用意しており、微分器への導出記録やレポート出力はまだ追加していない。MathJax資産の同梱と読込みも表示の実装段階で行い、外部CDNやHTTPサーバーを前提にしない。
+記録形式と各APIの正本は[tensor-derivation.ts](../web/diagram/ts/python/tensor-derivation.ts)のコメントに置く。MathJaxを同梱する案から、追加資産を必要としないMathML表示に変更した。HTMLを直接開いて数式を閲覧し、併記したLaTeXをコピーできる。外部CDNやHTTPサーバーは使わない。
 
 ### 13.2 その他の可視化
 

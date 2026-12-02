@@ -7,10 +7,11 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-    analyzeTrainingBatch, compileTrainingBatch, createSquaredErrorLoss, formatTensorMath, parseLayerSource
+    analyzeTrainingBatch, compileTrainingBatch, createSquaredErrorLoss, formatTensorMath, parseLayerSource, TensorSimplifier
 } from "../diagram/ts/python/tensor-compiler";
-import type { TensorAnalysis } from "../diagram/ts/python/tensor-compiler";
+import type { TensorCompilation } from "../diagram/ts/python/tensor-compiler";
 import { IndexVariable, TensorVariable } from "../diagram/ts/python/tensor-ir";
+import { TensorDerivationRecorder, TensorDerivationRenderer } from "../diagram/ts/python/tensor-derivation";
 import { readDeepLearningCase } from "./dl-case";
 import { generateCppMain } from "./dl-cpp";
 
@@ -65,17 +66,17 @@ function readOptions(args: string[]): Options {
 
 /**
  * @brief 数式IRをJSONへ保存する。変数と添字はインスタンスごとのIDで参照し、同名の別添字を区別する。
- * @details 数式の木と演算の順序は変えず、簡約・LaTeX整形を呼ばない。実データの計算結果は含めない。
- * @param analysis バッチ化と自動微分まで完了した解析結果。
+ * @details 簡約前後の式と導出記録を、そのままIDで参照するJSONへ変換する。実データの計算結果は含めない。
+ * @param analysis 微分・簡約・導出記録まで完了した解析結果。
  * @return 変数と添字をIDで参照する、改行付きのJSON文字列。
  */
-function analysisJson(analysis: TensorAnalysis): string {
+function analysisJson(analysis: TensorCompilation): string {
     const tensors = new Map<TensorVariable, string>();
     const indices = new Map<IndexVariable, string>();
     const program = JSON.parse(JSON.stringify({
         className: analysis.layer.name, batchSize: analysis.batch.batchSize,
         bindings: analysis.batch.bindings, forward: analysis.batch.forward, loss: analysis.loss,
-        differentiated: analysis.differentiated
+        differentiated: analysis.differentiated, simplified: analysis.simplified, derivation: analysis.derivation
     }, (_key, value: unknown) => {
         if (value instanceof TensorVariable) {
             if (!tensors.has(value)) {
@@ -165,22 +166,25 @@ function cppCompilerArguments(compiler: string, output: string, executable: stri
  * @details スキーマはdl-case.ts、C++のデータ設定・JSON出力はdl-cpp.ts、計算はtensor-compiler.tsが所有する。
  * 初期CLIは出力1個の二乗誤差で、順伝播→損失→逆伝播を1バッチ実行する。重み更新・VMは含めない。
  * 毎回result.jsonを除去し、runでは前回のprogramも除去する。生成・ビルド失敗時に古い結果を使わない。
- * analyzeは簡約前の順伝播・損失・逆伝播をanalysis.jsonだけに保存し、JSON本文はコンソールへ出さない。
- * 配列データは計算せず、進行状況と保存先を標準エラーへ表示する。
- * generate/runは数式簡約の未実装エラーで止まり、模擬のソースや結果は作らない。
+ * analyzeは簡約前後のIRと導出をanalysis.jsonへ、数式をforward.tex・loss.tex・backward-before.tex・
+ * backward-after.texへ、導出過程をderivation.tex・derivation.htmlへ保存する。
+ * HTMLはMathMLで直接表示でき、外部ライブラリーをダウンロードしない。コード生成・数値計算はしない。
+ * JSON・LaTeX・HTMLの本文はコンソールへ出さず、進行状況と保存先を標準エラーへ表示する。
+ * generate/runはC++生成の未実装エラーで止まる。解析用ファイルの保存にはanalyzeを使う。
  * @param args 実行ファイル名とスクリプト名を除いたCLI引数。
  */
 async function main(args: string[]): Promise<void> {
     if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
         console.log("使い方: dl-cli.mjs analyze|generate|run case.json [--out directory] [--cxx executable]");
-        console.log("analyzeは順伝播・損失・逆伝播のIRを保存します。generate/runは未実装の簡約処理で停止します。");
+        console.log("analyzeは簡約前後のIR、LaTeX、導出HTMLを保存します。generate/runは未実装のC++生成で停止します。");
         console.log("C++実行時の既定コンパイラー: Windowsはcl.exe（Developer PowerShell for VS）、他のOSはg++。");
         return;
     }
     const options = readOptions(args);
-    const analysisPath = join(options.output, "analysis.json");
     if (options.command === "analyze") {
-        await rm(analysisPath, { force: true });
+        for (const name of ["analysis.json", "forward.tex", "loss.tex", "backward-before.tex", "backward-after.tex", "derivation.tex", "derivation.html"]) {
+            await rm(join(options.output, name), { force: true });
+        }
     }
     const resultPath = join(options.output, "result.json");
     const executable = join(options.output, process.platform === "win32" ? "program.exe" : "program");
@@ -201,12 +205,25 @@ async function main(args: string[]): Promise<void> {
     const target = new TensorVariable("target", layer.outputs[0].shape, -1);
     const loss = createSquaredErrorLoss(layer.outputs[0], target);
     if (options.command === "analyze") {
-        console.error("[解析] バッチ化・平均損失・自動微分（簡約前）");
-        const analysis = analyzeTrainingBatch(layer, loss, data.batchSize);
+        console.error("[解析] バッチ化・平均損失・自動微分・簡約・数式整形");
+        const recorder = new TensorDerivationRecorder();
+        const analysis = analyzeTrainingBatch(layer, loss, data.batchSize, recorder);
+        const simplified = new TensorSimplifier().simplifyDerivative(analysis.differentiated, recorder);
+        const derivation = recorder.createReport(layer.name, analysis.differentiated.forward, simplified.backward);
+        const renderer = new TensorDerivationRenderer();
+        const json = analysisJson({ ...analysis, simplified, derivation });
+        const files: readonly (readonly [string, string])[] = [
+            ["analysis.json", json], ["forward.tex", formatTensorMath(analysis.batch.forward)],
+            ["loss.tex", formatTensorMath(analysis.loss!)],
+            ["backward-before.tex", formatTensorMath(analysis.differentiated.backward)],
+            ["backward-after.tex", formatTensorMath(simplified.backward)],
+            ["derivation.tex", renderer.toLatex(derivation)], ["derivation.html", renderer.toHtml(derivation)]
+        ];
         await mkdir(options.output, { recursive: true });
-        const json = analysisJson(analysis);
-        await writeFile(analysisPath, json, "utf8");
-        console.error(`[保存] ${analysisPath}`);
+        for (const [name, content] of files) {
+            await writeFile(join(options.output, name), content, "utf8");
+        }
+        console.error(`[保存] ${options.output}（IR・LaTeX・導出HTML）`);
         return;
     }
     console.error("[生成] バッチ化・自動微分・数式簡約・C++生成");

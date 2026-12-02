@@ -1,113 +1,18 @@
 /**
  * @file tensor-compiler.ts
- * @brief 層の数式解析・バッチ化・自動微分の公開入口と、後続の簡約・C++生成の宣言兼未実装本体。
- * @details 解析はtensor-source.ts、数式変換と微分はtensor-autodiff.tsで行い、通常VMには接続しない。
+ * @brief 層の解析・微分・簡約・数式表示の公開入口と、後続のC++生成の未実装本体。
+ * @details 解析はtensor-source.ts、微分はtensor-autodiff.ts、簡約はtensor-simplify.ts、表示はtensor-latex.tsが担当する。
  */
 import { TensorVariable } from "./tensor-ir";
 import type { NumericKernelProgram } from "./kernel-ir";
 import type { TensorDerivationRecorder, TensorDerivationReport } from "./tensor-derivation";
-import type { BatchedTensorFunction, DifferentiatedFunction, LayerDefinition, TensorExpression, TensorFunction } from "./tensor-ir";
+import type { BatchedTensorFunction, DifferentiatedFunction, LayerDefinition, TensorFunction } from "./tensor-ir";
 import { batchTensorFunction, batchMeanLoss, composeTensorFunctions, ReverseModeDifferentiator } from "./tensor-autodiff";
+import { TensorSimplifier } from "./tensor-simplify";
+export { TensorSimplifier, sameTensorExpression } from "./tensor-simplify";
+export { formatTensorMath } from "./tensor-latex";
 export { parseLayerSource, parseLayerDefinition, parseTensorFunction, parseScalarFunction, inlineScalarFunction } from "./tensor-source";
 export { batchTensorFunction, batchMeanLoss, composeTensorFunctions, createSquaredErrorLoss, differentiateScalarFunction, ReverseModeDifferentiator } from "./tensor-autodiff";
-
-/**
- * @brief 変数・添字の同一性と式の構造を比較する。共有している子ノードも同じ規則で比較する。
- * @details 代数変形は行わず、演算の種類と引数の順序を含めて比較する。
- * @remarks 現在は未実装エラーを送出する。
- * @param left 比較する左側の式。
- * @param right 比較する右側の式。
- * @return 変数・添字の同一性と演算の構造が一致する場合はtrue。
- */
-export function sameTensorExpression(left: TensorExpression, right: TensorExpression): boolean {
-    throw new Error("未実装: sameTensorExpression");
-}
-
-/**
- * @brief 数式関数をTeXへ変換する。順伝播・微分直後・簡約後に同じ入口を使って式を確認する。
- * @details 表示用テキストを返すだけで、MathJaxの起動やDOM操作は行わない。
- * @remarks 現在は未実装エラーを送出する。
- * @param fn LaTeXへ変換する数式関数。
- * @return 表示用のLaTeX文字列。
- */
-export function formatTensorMath(fn: TensorFunction): string {
-    throw new Error("未実装: formatTensorMath");
-}
-
-/**
- * @brief 数式の共通表現を保って簡約する。元の式・関数・変数を変更しない。
- */
-export class TensorSimplifier {
-    /**
-     * @brief a+0=a、a*0=0、a*1=a、定数計算、負号の整理、入れ子の平坦化、同類項集約を行う。
-     * @details 加算のa+aは2*aへまとめる。乗算のa*aは因子を2個とも保持し、aへ縮めない。
-     * 3*x+2*xは一時的に係数と本体を分け、結果を通常のMultiply(Constant(5),x)へ戻す。
-     * 戻り値はTensorExpressionだけとし、係数を持つ別の数式IRを作らない。
-     * 総和の0とselectの定数条件も整理し、適用可能な規則で変化しなくなるまで処理する。
-     * 中間変数はむやみに展開しない。記号式の代数則を使い、float32のビット一致は保証しない。
-     * @param expression 簡約する式。
-     * @return 元と同じ表現の簡約済みの式。
-     * @remarks 現在は未実装エラーを送出する。
-     */
-    simplifyExpression(expression: TensorExpression): TensorExpression {
-        throw new Error("未実装: TensorSimplifier.simplifyExpression");
-    }
-
-    /**
-     * @brief 各式を簡約する。TensorVariableの対応と、保存する中間変数は維持する。
-     * @remarks 現在は未実装エラーを送出する。
-     * @param fn 各代入式を簡約する数式関数。
-     * @return 変数の対応と保存値を維持した簡約済みの関数。
-     */
-    simplifyFunction(fn: TensorFunction): TensorFunction {
-        throw new Error("未実装: TensorSimplifier.simplifyFunction");
-    }
-
-    /**
-     * @brief 順伝播・逆伝播を簡約する。出力勾配と微分対象の対応を維持する。
-     * @param fn 簡約する微分結果。
-     * @param derivation 微分器と共通の記録先。実装時に各勾配の簡約過程を追加する。
-     * @return 同じ変数対応を保つ簡約結果。
-     * @remarks 現在は未実装エラーを送出する。
-     */
-    simplifyDerivative(fn: DifferentiatedFunction, derivation?: TensorDerivationRecorder): DifferentiatedFunction {
-        throw new Error("未実装: TensorSimplifier.simplifyDerivative");
-    }
-
-    /**
-     * @brief 同類項を集める間だけ使う係数と本体。式全体を別表現へ変換しない。
-     * @remarks 現在は未実装エラーを送出する。
-     * @param expression 加算項を構成する式。
-     * @return 同類項の集約中だけ使用する係数と本体の組。
-     */
-    private splitCoefficient(expression: TensorExpression): {
-        coefficient: number;
-        body: TensorExpression;
-    } {
-        throw new Error("未実装: TensorSimplifier.splitCoefficient");
-    }
-
-    /**
-     * @brief 同じ本体の加算項を集約する。乗算因子の重複除去には使わない。
-     * @remarks 現在は未実装エラーを送出する。
-     * @param terms 集約する加算項。
-     * @return 同じ本体の係数を合計した共通表現の式。
-     */
-    private collectLikeTerms(terms: readonly TensorExpression[]): TensorExpression {
-        throw new Error("未実装: TensorSimplifier.collectLikeTerms");
-    }
-
-    /**
-     * @brief 一時係数から共通表現の式を作る。係数0は0、1はbody、それ以外は係数との乗算。
-     * @remarks 現在は未実装エラーを送出する。
-     * @param coefficient 本体へ掛ける一時係数。
-     * @param body 係数を除いた項の本体。
-     * @return 係数を定数または乗算として表した式。
-     */
-    private makeTerm(coefficient: number, body: TensorExpression): TensorExpression {
-        throw new Error("未実装: TensorSimplifier.makeTerm");
-    }
-}
 
 /**
  * @brief 既存の型付きKernel IRと、数値呼出しから参照する数学組込みの宣言。
@@ -168,7 +73,7 @@ export interface TensorCompilation extends TensorAnalysis {
      */
     readonly simplified: DifferentiatedFunction;
     /**
-     * @brief 導出表示を接続する段階で格納するレポート。現在のコンパイル入口ではまだ作成しない。
+     * @brief 同じ微分・簡約処理から作る導出表示用のレポート。記録を指定した場合に格納する。
      */
     readonly derivation?: TensorDerivationReport;
 }
@@ -262,16 +167,18 @@ export function compileLayerBatch(layer: LayerDefinition, batchSize: number): Cp
  * @brief 層の出力勾配を外部入力として、バッチ化・自動微分までを実行する。簡約・生成は行わない。
  * @param layer 解析済みの1件分の層定義。
  * @param batchSize 固定の正の整数のバッチ件数。
+ * @param derivation 微分過程の記録先。省略時は記録しない。
  * @return バッチ化した順伝播と、外部出力勾配から生成した簡約前の逆伝播。
  */
-export function analyzeLayerBatch(layer: LayerDefinition, batchSize: number): TensorAnalysis {
+export function analyzeLayerBatch(layer: LayerDefinition, batchSize: number,
+    derivation?: TensorDerivationRecorder): TensorAnalysis {
     const batch = batchTensorFunction(layer.forward, batchSize, layer.parameters);
     const outputGradients = batch.forward.outputs.map(output => ({
         output,
         gradient: new TensorVariable(output.name + "Gradient", output.shape, output.charPos)
     }));
     const differentiated = new ReverseModeDifferentiator().differentiate(
-        batch.forward, outputGradients, batchDifferentiationInputs(layer, batch));
+        batch.forward, outputGradients, batchDifferentiationInputs(layer, batch), derivation);
     return { layer, batch, differentiated };
 }
 
@@ -296,15 +203,16 @@ export function compileTrainingBatch(layer: LayerDefinition, sampleLoss: TensorF
  * @param layer 解析済みの1件分の層定義。
  * @param sampleLoss 層の変数を同じインスタンスで参照する1件分のスカラー損失。
  * @param batchSize 固定の正の整数のバッチ件数。
+ * @param derivation 微分過程の記録先。省略時は記録しない。
  * @return バッチ化した層、平均損失、その損失から生成した簡約前の逆伝播。
  */
 export function analyzeTrainingBatch(layer: LayerDefinition, sampleLoss: TensorFunction,
-    batchSize: number): TensorAnalysis {
+    batchSize: number, derivation?: TensorDerivationRecorder): TensorAnalysis {
     const batch = batchTensorFunction(layer.forward, batchSize, layer.parameters);
     const loss = batchMeanLoss(sampleLoss, batch);
     const forward = composeTensorFunctions(batch.forward, loss);
     const differentiated = new ReverseModeDifferentiator().gradient(
-        forward, batchDifferentiationInputs(layer, batch));
+        forward, batchDifferentiationInputs(layer, batch), derivation);
     return { layer, batch, loss, differentiated };
 }
 

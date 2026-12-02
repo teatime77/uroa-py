@@ -7,7 +7,8 @@ import type {
     BatchedTensorFunction, DifferentiatedFunction, TensorEquation, TensorExpression, TensorFunction,
     TensorOutputGradient, TensorScalarFunction
 } from "./tensor-ir";
-import type { TensorDerivationRecorder } from "./tensor-derivation";
+import type { TensorContributionDerivation, TensorDerivationRecorder, TensorDerivationStep } from "./tensor-derivation";
+import { formatTensorEquation, formatTensorExpression, formatTensorExpressionMathML } from "./tensor-latex";
 
 /**
  * @brief 生成式の定数。位置は由来の式から引き継ぐ。
@@ -323,7 +324,7 @@ export class ReverseModeDifferentiator {
      * @param fn 逆伝播を生成する順伝播の数式関数。
      * @param outputGradients 各出力に1個ずつ指定する、同じ形状の独立した外部勾配。
      * @param wrt 勾配を返す関数入力。重複させず、指定順に結果を返す。
-     * @param derivation 導出の記録先。記録は未実装のため、指定するとエラー。
+     * @param derivation 使用箇所ごとの連鎖律・局所微分・添字変換を記録する先。
      * @return 保存値を含む順伝播、簡約前の逆伝播、出力勾配と入力勾配の対応。
      */
     differentiate(fn: TensorFunction, outputGradients: readonly TensorOutputGradient[],
@@ -348,7 +349,7 @@ export class ReverseModeDifferentiator {
      * @brief スカラー損失の種を1として逆伝播を作る。平均などの係数も元の式から微分する。
      * @param fn スカラー出力1個を持つ損失の数式関数。
      * @param wrt 勾配を返す関数入力。重複させず、指定順に結果を返す。
-     * @param derivation 導出の記録先。記録は未実装のため、指定するとエラー。
+     * @param derivation 使用箇所ごとの連鎖律・局所微分・添字変換を記録する先。
      * @return 出力勾配を定数1とした簡約前の逆伝播と必要な保存値。
      */
     gradient(fn: TensorFunction, wrt: readonly TensorVariable[],
@@ -364,19 +365,17 @@ export class ReverseModeDifferentiator {
  * @brief 依存順を逆にたどり、各loadの入力位置へ連鎖律の寄与を送る。
  * @details loadの添字を勾配の出力添字に固定し、残る出力軸・総和軸を総和にすることでgather式を作る。
  * 共有重みではバッチ軸が総和として残り、[B,...weight.shape]の一時勾配配列は作らない。
- * 簡約・導出記録は未実装。記録先を渡した場合は黙って無視せずエラーにする。
+ * 記録先がある場合は、各入力位置へ戻した実際の式をその時点で記録する。
+ * 中間値の一般的な式展開や架空の簡約段階は記録しない。合計の簡約は別工程で追加する。
  * @param fn 微分する順伝播の数式関数。
  * @param outputGradients 外部から与える出力勾配。scalarがtrueの場合は空配列。
  * @param wrt 勾配を返す関数入力。
  * @param scalar スカラー損失の種を定数1にする場合はtrue。
- * @param derivation 導出の記録先。記録は未実装のため、指定するとエラー。
+ * @param derivation 連鎖律・局所微分・添字変換・寄与の合計を記録する先。
  * @return 入力勾配を生成する逆伝播と、必要な順伝播の保存値。
  */
 function reverse(fn: TensorFunction, outputGradients: readonly TensorOutputGradient[],
     wrt: readonly TensorVariable[], scalar: boolean, derivation?: TensorDerivationRecorder): DifferentiatedFunction {
-    if (derivation !== undefined) {
-        throw new Error("未実装: 自動微分の導出記録");
-    }
     validateFunction(fn);
     if (new Set(wrt).size !== wrt.length || wrt.some(input => !fn.inputs.includes(input))) {
         throw new SyntaxError("微分対象は重複のない関数入力にしてください");
@@ -397,6 +396,7 @@ function reverse(fn: TensorFunction, outputGradients: readonly TensorOutputGradi
         gradients.set(tensor, new TensorVariable(name, tensor.shape, tensor.charPos));
     }
     const contributions = new Map<TensorVariable, TensorExpression[]>();
+    const contributionDerivations = new Map<TensorVariable, TensorContributionDerivation[]>();
     for (const output of fn.outputs) {
         const seed = scalar ? constant(1, output.charPos)
             : load(outputGradients.find(binding => binding.output === output)!.gradient, axes.get(output)!);
@@ -411,7 +411,20 @@ function reverse(fn: TensorFunction, outputGradients: readonly TensorOutputGradi
         const terms = contributions.get(tensor) ?? [];
         const value = terms.length === 0 ? constant(0, tensor.charPos)
             : terms.slice(1).reduce((sum, term) => binary("+", sum, term), terms[0]);
-        equations.push({ output: gradients.get(tensor)!, indices: axes.get(tensor)!, value, charPos: tensor.charPos });
+        const equation = { output: gradients.get(tensor)!, indices: axes.get(tensor)!, value, charPos: tensor.charPos };
+        equations.push(equation);
+        if (derivation) {
+            derivation.recordGradient({
+                target: tensor, gradient: equation.output, indices: equation.indices,
+                contributions: contributionDerivations.get(tensor) ?? [],
+                resultSteps: [{
+                    stage: fn.outputs.includes(tensor) ? "chain-rule" : "combine-contributions",
+                    explanation: fn.outputs.includes(tensor) ? "出力勾配を種として、集まった寄与と合計する。"
+                        : terms.length ? "すべての使用箇所からの寄与を合計する。" : "使用箇所からの寄与がないため、勾配を0とする。",
+                    ...formatTensorEquation(equation), charPos: equation.charPos
+                }]
+            });
+        }
     };
     for (const equation of [...fn.equations].reverse()) {
         if (!contributions.has(equation.output)) {
@@ -423,8 +436,25 @@ function reverse(fn: TensorFunction, outputGradients: readonly TensorOutputGradi
          * @param value 入力側へ寄与を戻す式。
          * @param upstream 現在の式の値に対する上流の勾配。
          * @param bound その位置を囲む総和の束縛添字。
+         * @param steps この入力位置まで戻した、実際の式の変換履歴。
          */
-        const propagate = (value: TensorExpression, upstream: TensorExpression, bound: readonly IndexVariable[]): void => {
+        const propagate = (value: TensorExpression, upstream: TensorExpression, bound: readonly IndexVariable[],
+            steps: readonly TensorDerivationStep[]): void => {
+            /**
+             * @brief 入力位置へ戻した実際の式を記録し、連鎖律の走査を続ける。
+             * @param child 次にたどる入力の式。
+             * @param nextUpstream その入力位置へ戻す勾配の式。
+             * @param nextBound 総和の束縛添字。
+             * @param explanation 適用した局所微分の説明。
+             */
+            const descend = (child: TensorExpression, nextUpstream: TensorExpression,
+                nextBound: readonly IndexVariable[], explanation: string): void => {
+                const nextSteps: readonly TensorDerivationStep[] = derivation ? [...steps, {
+                    stage: "differentiate", explanation, latex: formatTensorExpression(nextUpstream),
+                    mathml: formatTensorExpressionMathML(nextUpstream), charPos: child.charPos
+                }] : [];
+                propagate(child, nextUpstream, nextBound, nextSteps);
+            };
             switch (value.kind) {
                 case "constant":
                     return;
@@ -439,46 +469,62 @@ function reverse(fn: TensorFunction, outputGradients: readonly TensorOutputGradi
                     const terms = contributions.get(value.tensor) ?? [];
                     terms.push(term);
                     contributions.set(value.tensor, terms);
+                    if (derivation) {
+                        const records = contributionDerivations.get(value.tensor) ?? [];
+                        records.push({
+                            sourceEquation: equation, referenceCharPos: value.charPos,
+                            steps: [...steps, {
+                                stage: "reindex", explanation: "添字を勾配の出力軸へ対応付け、残る軸を総和にする。",
+                                latex: formatTensorExpression(term), mathml: formatTensorExpressionMathML(term), charPos: value.charPos
+                            }]
+                        });
+                        contributionDerivations.set(value.tensor, records);
+                    }
                     return;
                 }
                 case "negate":
-                    propagate(value.value, { kind: "negate", value: upstream, charPos: value.charPos }, bound);
+                    descend(value.value, { kind: "negate", value: upstream, charPos: value.charPos }, bound, "負号の導関数−1を掛ける。");
                     return;
                 case "sum":
-                    propagate(value.value, upstream, [...bound, value.index]);
+                    descend(value.value, upstream, [...bound, value.index], "総和の本体へ勾配を戻し、束縛添字を保持する。");
                     return;
                 case "call":
-                    propagate(value.argument, binary("*", upstream, differentiateScalarFunction(value.name, value.argument)), bound);
+                    descend(value.argument, binary("*", upstream, differentiateScalarFunction(value.name, value.argument)), bound,
+                        `${value.name}の局所導関数を連鎖律で掛ける。`);
                     return;
                 case "select":
-                    propagate(value.positive, { ...value, positive: upstream, otherwise: constant(0, value.charPos) }, bound);
-                    propagate(value.otherwise, { ...value, positive: constant(0, value.charPos), otherwise: upstream }, bound);
+                    descend(value.positive, { ...value, positive: upstream, otherwise: constant(0, value.charPos) }, bound, "正の条件で選ぶ枝へ勾配を戻す。");
+                    descend(value.otherwise, { ...value, positive: constant(0, value.charPos), otherwise: upstream }, bound, "それ以外の条件で選ぶ枝へ勾配を戻す。");
                     return;
                 case "binary":
                     switch (value.operator) {
                         case "+":
-                            propagate(value.left, upstream, bound);
-                            propagate(value.right, upstream, bound);
+                            descend(value.left, upstream, bound, "加算の左入力へ勾配をそのまま戻す。");
+                            descend(value.right, upstream, bound, "加算の右入力へ勾配をそのまま戻す。");
                             return;
                         case "-":
-                            propagate(value.left, upstream, bound);
-                            propagate(value.right, { kind: "negate", value: upstream, charPos: value.charPos }, bound);
+                            descend(value.left, upstream, bound, "減算の左入力へ勾配をそのまま戻す。");
+                            descend(value.right, { kind: "negate", value: upstream, charPos: value.charPos }, bound, "減算の右入力へ−1を掛けて戻す。");
                             return;
                         case "*":
-                            propagate(value.left, binary("*", upstream, value.right), bound);
-                            propagate(value.right, binary("*", upstream, value.left), bound);
+                            descend(value.left, binary("*", upstream, value.right), bound, "乗算の左入力の寄与として、右入力を掛ける。");
+                            descend(value.right, binary("*", upstream, value.left), bound, "乗算の右入力の寄与として、左入力を掛ける。");
                             return;
                         case "/": {
-                            propagate(value.left, binary("/", upstream, value.right), bound);
+                            descend(value.left, binary("/", upstream, value.right), bound, "除算の分子への寄与として、分母で割る。");
                             const numerator = binary("*", upstream, value.left);
                             const quotient = binary("/", numerator, binary("*", value.right, value.right));
-                            propagate(value.right, { kind: "negate", value: quotient, charPos: value.charPos }, bound);
+                            descend(value.right, { kind: "negate", value: quotient, charPos: value.charPos }, bound, "除算の分母の局所導関数−分子/分母²を掛ける。");
                             return;
                         }
                     }
             }
         };
-        propagate(equation.value, load(gradients.get(equation.output)!, equation.indices), []);
+        const seed = load(gradients.get(equation.output)!, equation.indices);
+        propagate(equation.value, seed, [], derivation ? [{
+            stage: "chain-rule", explanation: "この代入先の勾配を出発点とし、使用箇所ごとに連鎖律を適用する。",
+            latex: formatTensorExpression(seed), mathml: formatTensorExpressionMathML(seed), charPos: equation.charPos
+        }] : []);
     }
     for (const input of wrt) {
         emit(input);
