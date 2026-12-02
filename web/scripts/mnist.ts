@@ -15,7 +15,7 @@ import { toWslPath } from "./dl-wsl";
 /**
  * @brief MNISTのデータ保存先・固定バッチ・学習条件。
  */
-interface MnistOptions {
+export interface MnistOptions {
     /**
      * @brief IDXまたはgzipの保存先の絶対パス。
      */

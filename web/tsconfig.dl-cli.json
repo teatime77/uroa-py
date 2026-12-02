@@ -10,6 +10,7 @@
         "scripts/dl-vm.ts",
         "scripts/dl-msvc.ts",
         "scripts/dl-wsl.ts",
+        "scripts/dl-cuda.d.ts",
         "scripts/mnist.ts",
         "scripts/mnist-data.ts"
     ]

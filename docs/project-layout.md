@@ -15,6 +15,7 @@ Colabの追加実装は[Colab対応の作業計画](../platforms/colab/implement
 | 共通C++ Protocol・wire型・codec | runtime/protocol/ |
 | ブラウザーC++ホスト・Wasmビルド | platforms/browser/ |
 | PC用ディープラーニングVMホスト | platforms/pc/include/・platforms/pc/src/ |
+| CUDA生成・WSL実行の宣言（実装は未追加） | web/diagram/ts/python/tensor/tensor-cuda.d.ts・web/scripts/dl-cuda.d.ts・platforms/pc/include/tensor_cuda.h・mnist_cuda.h |
 | Colab用C++ホスト・Python所有者・配布成果物 | platforms/colab/（成果物はdist/） |
 | ESP32の起動・設定 | platforms/esp32/app/diagram-control/ |
 | ESP32の機器・BLE・Wi-Fi・transport・Rpc・services | platforms/esp32/lib/ |

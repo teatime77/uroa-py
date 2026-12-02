@@ -394,6 +394,8 @@ MNISTのデータ入力・SGD学習・テスト推論は、別の`mnist`コマ�
 
 `mnist --wsl`でWindowsのNode.js・データ保存先を共用し、C++ビルド・学習・推論を既定のWSL内で行う経路を追加した。パス変換と実行の契約は[dl-wsl.ts](../web/scripts/dl-wsl.ts)と[dl-vm.ts](../web/scripts/dl-vm.ts)を参照する。
 
+CUDA生成の宣言は[tensor-cuda.d.ts](../web/diagram/ts/python/tensor/tensor-cuda.d.ts)、GPU配列・転送・起動・SGDの宣言は[tensor_cuda.h](../platforms/pc/include/tensor_cuda.h)、MNIST接続は[mnist_cuda.h](../platforms/pc/include/mnist_cuda.h)、WSL内のnvccビルド・実行は[dl-cuda.d.ts](../web/scripts/dl-cuda.d.ts)を参照する。同じ簡約済みIRからCPU比較用とCUDA用を生成し、GPUに重み・保存値・勾配を保持する。これらは宣言のみで、CUDA実装・CLIへの組込み・ビルド・GPU実行はまだ行っていない。既存のCPU版MNISTは変更していない。
+
 ## 13. 数式処理・可視化を独立した機能にする
 
 MkFnの[畳み込み層の導出例](../../mkfn/html/ConvolutionalLayer.html)と同様に、順伝播式から自動微分で逆伝播式を導き、式を簡約するまでの過程をLaTeXで表示する。最終式だけでなく途中の導出を、微分器・簡約器の実装と同時に開発する。
