@@ -8,32 +8,32 @@ import type { TensorVmCppArtifact, TensorVmKernel, TensorVmLayer } from "./tenso
 /**
  * @brief 1カーネルの式を、固定形状ループと順序を明示したfloat演算へ変換する。
  */
-class CppEmitter {
+export class CppEmitter {
     /**
      * @brief 生成した行。
      */
-    private readonly lines: string[] = [];
+    protected readonly lines: string[] = [];
     /**
      * @brief 同じ関数内で一時変数と添字を区別する連番。
      */
-    private nextId = 0;
+    protected nextId = 0;
     /**
      * @brief 現在のブロックの字下げ。
      */
-    private indent = 1;
+    protected indent = 1;
 
     /**
      * @brief 生成対象のカーネルを保持する。
      * @param kernel 数式と配列引数を確定したカーネル。
      */
-    constructor(private readonly kernel: TensorVmKernel) {
+    constructor(protected readonly kernel: TensorVmKernel) {
     }
 
     /**
      * @brief 現在のブロックへ1行を追加する。
      * @param text 追加するC++コード。
      */
-    private line(text: string): void {
+    protected line(text: string): void {
         this.lines.push("    ".repeat(this.indent) + text);
     }
 
@@ -42,7 +42,7 @@ class CppEmitter {
      * @param code C++のfloat式。
      * @return 値を保持する変数名。
      */
-    private temporary(code: string): string {
+    protected temporary(code: string): string {
         const name = `t${this.nextId++}`;
         this.line(`const float ${name} = ${code};`);
         return name;
@@ -55,7 +55,7 @@ class CppEmitter {
      * @param scope 現在のC++添字名。
      * @return 配列の要素単位の位置を表すC++式。
      */
-    private offset(shape: readonly number[], indices: readonly IndexVariable[], scope: ReadonlyMap<IndexVariable, string>): string {
+    protected offset(shape: readonly number[], indices: readonly IndexVariable[], scope: ReadonlyMap<IndexVariable, string>): string {
         if (shape.length !== indices.length) {
             throw new SyntaxError("数式の配列と添字の軸数が一致しません");
         }
@@ -76,7 +76,7 @@ class CppEmitter {
      * @param scope 現在の添字の束縛。
      * @return 計算値を保持するC++変数名。
      */
-    private expression(value: TensorExpression, scope: ReadonlyMap<IndexVariable, string>): string {
+    protected expression(value: TensorExpression, scope: ReadonlyMap<IndexVariable, string>): string {
         switch (value.kind) {
             case "constant":
                 if (!Number.isFinite(Math.fround(value.value))) {
@@ -88,7 +88,7 @@ class CppEmitter {
                 if (argument < 0) {
                     throw new SyntaxError(`カーネル引数に配列がありません: ${value.tensor.name}`);
                 }
-                return this.temporary(`buffers[${argument}].data[${this.offset(value.tensor.shape, value.indices, scope)}]`);
+                return this.temporary(this.readElement(argument, this.offset(value.tensor.shape, value.indices, scope)));
             }
             case "negate":
                 return this.temporary(`-${this.expression(value.value, scope)}`);
@@ -135,25 +135,45 @@ class CppEmitter {
                     return this.temporary(`${argument} > 0.0f ? ${argument} : 0.0f`);
                 }
                 if (value.name !== "sigmoid") {
-                    return this.temporary(`std::${value.name}(${argument})`);
+                    return this.temporary(this.mathCall(value.name, argument));
                 }
                 const result = `t${this.nextId++}`;
                 this.line(`float ${result};`);
                 this.line(`if (${argument} >= 0.0f) {`);
                 this.indent++;
-                const positive = this.temporary(`std::exp(-${argument})`);
+                const positive = this.temporary(this.mathCall("exp", `-${argument}`));
                 this.line(`${result} = 1.0f / (1.0f + ${positive});`);
                 this.indent--;
                 this.line("}");
                 this.line("else {");
                 this.indent++;
-                const negative = this.temporary(`std::exp(${argument})`);
+                const negative = this.temporary(this.mathCall("exp", argument));
                 this.line(`${result} = ${negative} / (1.0f + ${negative});`);
                 this.indent--;
                 this.line("}");
                 return result;
             }
         }
+    }
+
+    /**
+     * @brief CPU配列の要素を参照する式を作る。CUDA生成器ではデバイスポインターへ置き換える。
+     * @param argument 引数番号。
+     * @param offset 平坦な添字式。
+     * @return 要素を参照するC++式。
+     */
+    protected readElement(argument: number, offset: string): string {
+        return `buffers[${argument}].data[${offset}]`;
+    }
+
+    /**
+     * @brief 計算先に対応した数学関数の呼出し式を作る。
+     * @param name 数学関数名。
+     * @param argument 単精度の引数式。
+     * @return 数学関数のC++呼出し。
+     */
+    protected mathCall(name: "exp" | "tanh", argument: string): string {
+        return `std::${name}(${argument})`;
     }
 
     /**

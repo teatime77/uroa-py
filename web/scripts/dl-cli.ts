@@ -14,6 +14,7 @@ import { TensorDerivationRecorder, TensorDerivationRenderer } from "../diagram/t
 import { readDeepLearningCase } from "./dl-case";
 import { DeepLearningVmRunner } from "./dl-vm";
 import { runMnistCommand } from "./mnist";
+import { runMnistCudaCommand } from "./dl-cuda";
 
 /**
  * @brief scripts/のTSとtmp/の配布mjsが共にweb直下の子ディレクトリーにある配置を使う。
@@ -111,6 +112,10 @@ function analysisJson(analysis: TensorCompilation): string {
  * @param args 実行ファイル名とスクリプト名を除いたCLI引数。
  */
 async function main(args: string[]): Promise<void> {
+    if (args[0] === "mnist-cuda") {
+        await runMnistCudaCommand(project, args.slice(1));
+        return;
+    }
     if (args[0] === "mnist") {
         await runMnistCommand(project, args.slice(1));
         return;
@@ -121,6 +126,7 @@ async function main(args: string[]): Promise<void> {
         console.log("学習データの設定と数値結果の出力は未接続です。runは初期値0の配列で実行します。");
         console.log("C++実行時の既定コンパイラー: Windowsはcl.exe（導入済みMSVC環境を自動検出）、他のOSはg++。");
         console.log("MNIST: dl-cli.mjs mnist [--wsl] [--data directory] [--epochs 5] [--batch 8] [--rate 0.5] [--generate-only]");
+        console.log("CUDA: dl-cli.mjs mnist-cuda [--nvcc /usr/local/cuda/bin/nvcc] [--device 0] [MNISTと同じオプション]");
         return;
     }
     const options = readOptions(args);

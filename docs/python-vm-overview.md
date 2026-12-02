@@ -132,7 +132,7 @@ launch(scale, n, 2.0, x, y)
 
 ## CUDAカーネルとの接続
 
-CUDAは、同じ数式と配列配置からGPU用コードを生成し、C++ホストから起動する構成を追加するためのAPI宣言がある。現在の関連ファイルは、`tensor-cuda.d.ts`、`dl-cuda.d.ts`、`tensor_cuda.h`、`mnist_cuda.h`である。生成器・ランタイム本体・ビルド実行への接続は未実装であり、CUDAカーネルを現在のVMから実行できるとは扱わない。
+CUDAは、同じ数式と配列配置からGPU用コードを生成し、初期化済みVMの配列をC++ホストからGPU計算へ接続する。生成器は`tensor-cuda.ts`、CLI接続は`dl-cuda.ts`、GPU領域・起動・SGDは`tensor_cuda.cu`、MNIST接続は`mnist_cuda.cu`へ実装した。`mnist-cuda`でソース生成とWSL内のnvccビルド・実行を呼ぶ構成だが、現在確認済みなのは型チェックとソース生成までで、CUDAビルド・GPU実行・CPU版との数値比較は未確認。VMの通常命令が直接CUDAを呼ぶ新しいバイトコード形式を追加したものではない。
 
 宣言している構成では、VMのCPU配列とGPU配列を対応付け、明示的な`upload`／`download`、カーネル起動、同一ストリームでの順序付けと同期を行う。重み・中間値・勾配をGPUに保持して計算を繰り返し、必要な値だけをCPUへ戻す。GPU領域はC++側の所有者が確保・解放する。
 
@@ -209,7 +209,7 @@ node .\web\tmp\dl-cli.mjs mnist --wsl --epochs 1 --train-limit 1001 --test-limit
 - [API定義の正本](../web/diagram/python/device.pyi)
 - [ブラウザ実行の制御](../web/diagram/ts/python/browser-runtime.ts)、[VMのWorker](../web/diagram/ts/python/browser-vm-worker.ts)
 - [数値カーネルの解析](../web/diagram/ts/python/kernel.ts)、[C生成](../web/diagram/ts/python/kernel-c.ts)、[CPUカーネル接続](../runtime/tensor/include/tensor_vm.h)
-- [CUDAの生成API宣言](../web/diagram/ts/python/tensor/tensor-cuda.d.ts)、[CUDAホストの宣言](../platforms/pc/include/tensor_cuda.h)
+- [CUDA生成器](../web/diagram/ts/python/tensor/tensor-cuda.ts)、[CUDAホスト](../platforms/pc/include/tensor_cuda.h)、[Windows 10 / WSL導入手順](../samples/deep-learning/mnist/CUDA-WSL.md)
 - [Python Remoteのコンパイル](../web/diagram/ts/python/remote.ts)、[配送の対応範囲](../web/diagram/ts/ble-wifi/rpc-protocol.ts)
 - [ソースエディタ](../web/diagram/ts/python/highlight-editor.ts)、[停止時の表示](../web/diagram/ts/python/debugger-view.ts)
 - [Colab](../platforms/colab/README.md)、[CLI](../samples/deep-learning/README.md)、[MNIST](../samples/deep-learning/mnist/README.md)

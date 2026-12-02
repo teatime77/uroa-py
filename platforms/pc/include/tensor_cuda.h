@@ -81,7 +81,7 @@ namespace uroa::pc {
 
     /**
      * @brief CPUでのVM初期化とCUDA計算を、一組の生成結果へ結び付ける不変の表。
-     * @details tensor-cuda.d.tsのCudaTensorArtifactが生成する。CPUの既存登録表はVM初期化と
+     * @details tensor-cuda.tsのCudaTensorArtifactが生成する。CPUの既存登録表はVM初期化と
      * 比較用に残す。CUDA用の別ハッシュ・別バイトコード形式は追加しない。
      */
     struct CudaTensorKernelSet {
@@ -176,7 +176,8 @@ namespace uroa::pc {
 
         /**
          * @brief このモデルのストリームの完了を待ち、非同期実行中のCUDAエラーを確認する。
-         * @return 同期の成否。
+         * @return 同期の成否。SGDで非有限の勾配・更新値を検出した場合はcudaErrorInvalidValue。
+         * @details 数値失敗を検出したモデルは再利用せず破棄する。
          */
         cudaError_t synchronize();
 
@@ -189,5 +190,6 @@ namespace uroa::pc {
         const BytecodeVM::Value *fields_; ///< 大域モデルに根を持つフィールド列。VMを再開・解放しない間だけ借用。
         std::vector<CudaTensorBuffer> buffers_; ///< GPU配列番号順の所有領域。破棄時にcudaFreeする。
         std::vector<CudaTensorBuffer> arguments_; ///< 最大引数数の起動用記述領域。起動中の再確保はしない。
+        int *numericError_; ///< SGDの非有限値を記録するGPU上の整数。構築時0、数値失敗後は1を維持する。
     };
 }

@@ -88,7 +88,7 @@ function integer(text: string, name: string, minimum: number, maximum: number): 
  * @param args mnistの後に続く引数。
  * @return 絶対パスと検査済みの学習条件。
  */
-function readOptions(root: string, args: string[]): MnistOptions {
+export function readMnistOptions(root: string, args: string[]): MnistOptions {
     const options: MnistOptions = {
         dataDirectory: join(root, "web/tmp/mnist"), outputDirectory: join(root, "web/tmp/dl/mnist"),
         epochs: 5, batchSize: 8, learningRate: 0.5, seed: 1, trainingLimit: 0, testLimit: 0,
@@ -166,9 +166,20 @@ function readOptions(root: string, args: string[]): MnistOptions {
  * @details 逆伝播式は生成済みカーネルにだけ存在し、この関数はホストとの配置を接続する。
  * @param program サンプル別損失係数付き・初期化専用のVM生成結果。
  * @param options ソースへ埋め込む学習条件。
+ * @param cuda CUDA用の集合名とGPU番号。省略時は既存CPU入口。
  * @return PCホストのMNIST入口を呼ぶmain.cpp。
  */
-function generateMnistMain(program: DeepLearningVmProgram, options: MnistOptions): string {
+export function generateMnistMain(program: DeepLearningVmProgram, options: MnistOptions,
+    cuda?: {
+        /**
+         * @brief 使用する生成集合のC++名。
+         */
+        kernelSetName: string;
+        /**
+         * @brief 使用するGPU番号。
+         */
+        deviceIndex: number;
+    }): string {
     const results = program.results;
     const mapping = program.analysis.layer;
     const compilation = mapping.compilation;
@@ -214,11 +225,11 @@ function generateMnistMain(program: DeepLearningVmProgram, options: MnistOptions
     });
     const hash = [...Buffer.from(program.analysis.python.api.abiHash, "hex")].join(", ");
     return `/**
- * @file main.cpp
+ * @file ${cuda ? "main_cuda.cpp" : "main.cpp"}
  * @brief 自動生成した全結合層とMNISTのPC学習入口を接続する。
  */
-#include "tensor_model_vm.h"
-#include "mnist.h"
+#include "${cuda ? "tensor_model_cuda.h" : "tensor_model_vm.h"}"
+#include "${cuda ? "mnist_cuda.h" : "mnist.h"}"
 
 namespace {
     const uint8_t ApiHash[] = {${hash}}; ///< 同じ解析で使用したABI指紋。
@@ -246,7 +257,7 @@ int main() {
         ${JSON.stringify(options.dataDirectory)}, ${options.epochs}, ${options.learningRate.toExponential()}f,
         ${options.seed}u, ${options.trainingLimit}, ${options.testLimit}
     };
-    return uroa::pc::runMnistProgram(api, ${program.cpp.kernelSetName}, layout, options);
+    return uroa::pc::${cuda ? "runMnistCudaProgram" : "runMnistProgram"}(api, ${cuda ? cuda.kernelSetName : program.cpp.kernelSetName}, layout, options${cuda ? ", " + cuda.deviceIndex : ""});
 }
 `;
 }
@@ -257,7 +268,7 @@ int main() {
  * @param options 読込み済みのデータ保存先と生成条件。
  * @return 共通のPCビルド処理へ渡す生成物。
  */
-async function generateMnistProject(root: string, options: MnistOptions): Promise<DeepLearningVmProject> {
+export async function generateMnistProject(root: string, options: MnistOptions): Promise<DeepLearningVmProject> {
     const directory = options.outputDirectory;
     for (const name of ["program.exe", "program", "result.json", "control.py", "tensor_model_vm.h", "tensor_model_vm.cpp", "main.cpp", "program.bin"]) {
         await rm(join(directory, name), { force: true });
@@ -291,7 +302,7 @@ async function generateMnistProject(root: string, options: MnistOptions): Promis
  * @param args mnistの後に続くCLI引数。
  */
 export async function runMnistCommand(root: string, args: string[]): Promise<void> {
-    const options = readOptions(root, args);
+    const options = readMnistOptions(root, args);
     const data = await readMnistDataset(options.dataDirectory, options.download);
     const trainingCount = options.trainingLimit || data.training.count;
     const testCount = options.testLimit || data.test.count;

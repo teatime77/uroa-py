@@ -394,7 +394,7 @@ MNISTのデータ入力・SGD学習・テスト推論は、別の`mnist`コマ�
 
 `mnist --wsl`でWindowsのNode.js・データ保存先を共用し、C++ビルド・学習・推論を既定のWSL内で行う経路を追加した。パス変換と実行の契約は[dl-wsl.ts](../web/scripts/dl-wsl.ts)と[dl-vm.ts](../web/scripts/dl-vm.ts)を参照する。
 
-CUDA生成の宣言は[tensor-cuda.d.ts](../web/diagram/ts/python/tensor/tensor-cuda.d.ts)、GPU配列・転送・起動・SGDの宣言は[tensor_cuda.h](../platforms/pc/include/tensor_cuda.h)、MNIST接続は[mnist_cuda.h](../platforms/pc/include/mnist_cuda.h)、WSL内のnvccビルド・実行は[dl-cuda.d.ts](../web/scripts/dl-cuda.d.ts)を参照する。同じ簡約済みIRからCPU比較用とCUDA用を生成し、GPUに重み・保存値・勾配を保持する。これらは宣言のみで、CUDA実装・CLIへの組込み・ビルド・GPU実行はまだ行っていない。既存のCPU版MNISTは変更していない。
+CUDA生成は[tensor-cuda.ts](../web/diagram/ts/python/tensor/tensor-cuda.ts)、GPU配列・転送・起動・SGDは[tensor_cuda.cu](../platforms/pc/src/tensor_cuda.cu)、MNIST接続は[mnist_cuda.cu](../platforms/pc/src/mnist_cuda.cu)、WSL内のnvccビルド・実行は[dl-cuda.ts](../web/scripts/dl-cuda.ts)に実装した。同じ簡約済みIRからCPU比較用とCUDA用を生成し、GPUに重み・保存値・勾配を保持する。データ処理と評価はCPU版と共用する。`mnist-cuda`をCLIへ接続し、型チェックと実データからのソース生成まで確認した。今回、ビルド・GPU実行・変更後のCPU実行・数値比較は行っていない。[Windows 10のWSL向け導入・実行手順](../samples/deep-learning/mnist/CUDA-WSL.md)を参照する。
 
 ## 13. 数式処理・可視化を独立した機能にする
 

@@ -1,5 +1,7 @@
 # MNISTの学習とテスト推論
 
+CUDA版の導入・実行は[Windows 10 / WSL向けCUDA手順](CUDA-WSL.md)を参照する。CUDA用の生成・実行処理は実装済みで、ビルド・GPU実行は未確認。
+
 [全結合層のPython定義](../fc/fully-connected.py)を入力784・出力10で解析し、sigmoid付きの順伝播・二乗誤差・逆伝播をC++へ自動生成する。PCホストがVMの配列へ画像と教師値を設定し、SGDで学習した同じモデルをテストデータで推論する。
 
 ## PowerShellからWSLで実行する

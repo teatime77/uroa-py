@@ -72,7 +72,7 @@ function constant(value: number, charPos: number): TensorExpression {
  * @param index 総和から外せるかを確認する添字。
  * @return 自由添字として使われている場合はtrue。
  */
-function usesIndex(value: TensorExpression, index: IndexVariable): boolean {
+export function usesIndex(value: TensorExpression, index: IndexVariable): boolean {
     switch (value.kind) {
         case "constant":
             return false;

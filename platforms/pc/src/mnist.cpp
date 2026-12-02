@@ -3,6 +3,7 @@
  * @brief MNISTのデータ転送・SGD・評価を、VM所有の配列と自動生成カーネルへ接続する。
  */
 #include "mnist.h"
+#include "mnist_compute.h"
 #include "bytecode_format.h"
 #include <algorithm>
 #include <cmath>
@@ -264,10 +265,11 @@ namespace uroa::pc {
      * @param kernels 数式から自動生成したCPUカーネル集合。
      * @param layout 同じ解析から得たモデルの配置。
      * @param options IDX保存先、学習率、epoch、乱数種、使用件数。
+     * @param createCompute 初期化したVMへ接続する計算処理。空なら既存CPU経路。
      * @return 結果保存まで成功すれば0、失敗は診断を表示して1。
      */
-    int runMnistProgram(const BytecodeVM::NativeApi &api, const tensor::VmTensorKernelSet &kernels,
-        const MnistModelLayout &layout, const MnistTrainingOptions &options) {
+    int runMnistTraining(const BytecodeVM::NativeApi &api, const tensor::VmTensorKernelSet &kernels,
+        const MnistModelLayout &layout, const MnistTrainingOptions &options, const MnistComputeFactory &createCompute) {
         try {
             std::filesystem::remove("result.json");
             if (options.epochs == 0 || layout.batchSize == 0 || !std::isfinite(options.learningRate) ||
@@ -319,6 +321,8 @@ namespace uroa::pc {
                 parameters.push_back(value);
                 gradients.push_back(gradient);
             }
+            // 先に初期化したVMの重みを計算側へ渡し、VMの停止前に計算側を破棄する。
+            auto compute = createCompute ? createCompute(session.vm, layout) : nullptr;
             std::vector<uint32_t> order(trainingCount);
             std::iota(order.begin(), order.end(), 0);
             std::vector<double> epochLosses;
@@ -327,6 +331,14 @@ namespace uroa::pc {
                 double totalLoss = 0.0;
                 for (size_t begin = 0; begin < order.size(); begin += layout.batchSize) {
                     const uint32_t count = setBatch(training, order, begin, layout.batchSize, input, target, weights);
+                    if (compute) {
+                        const float batchLoss = compute->trainBatch(options.learningRate);
+                        if (!std::isfinite(batchLoss)) {
+                            throw std::runtime_error("Non-finite MNIST training loss");
+                        }
+                        totalLoss += double(batchLoss) * count;
+                        continue;
+                    }
                     session.invoke(layout.forward, forwardArgs);
                     session.invoke(layout.lossCall, lossArgs);
                     session.invoke(layout.backward, backwardArgs);
@@ -355,7 +367,12 @@ namespace uroa::pc {
             for (size_t begin = 0; begin < testOrder.size(); begin += layout.batchSize) {
                 const uint32_t count = setBatch(test, testOrder, begin, layout.batchSize, input, target, weights);
                 // 推論では逆伝播・損失計算・SGDを呼ばない。学習済みの重みをそのまま使う。
-                session.invoke(layout.forward, forwardArgs);
+                if (compute) {
+                    compute->predictBatch();
+                }
+                else {
+                    session.invoke(layout.forward, forwardArgs);
+                }
                 for (uint32_t row = 0; row < count; ++row) {
                     const uint8_t digit = prediction(output, row);
                     predictions[begin + row] = digit;
@@ -397,5 +414,23 @@ namespace uroa::pc {
             std::cerr << "MNIST error: " << error.what() << '\n';
             return 1;
         }
+    }
+
+    /**
+     * @brief 計算オブジェクトの仮想デストラクター。
+     */
+    MnistBatchCompute::~MnistBatchCompute() = default;
+
+    /**
+     * @brief 既存のCPUカーネルで共通の学習・評価ループを実行する。
+     * @param api 初期化コードに一致するAPI。
+     * @param kernels CPU生成集合。
+     * @param layout モデル配置。
+     * @param options データと学習条件。
+     * @return 正常終了は0、失敗は1。
+     */
+    int runMnistProgram(const BytecodeVM::NativeApi &api, const tensor::VmTensorKernelSet &kernels,
+        const MnistModelLayout &layout, const MnistTrainingOptions &options) {
+        return runMnistTraining(api, kernels, layout, options, {});
     }
 }
