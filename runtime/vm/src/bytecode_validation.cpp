@@ -83,13 +83,13 @@ namespace {
 /**
  * @copydoc BytecodeFormat::validateImage
  */
-BytecodeFormat::Validation BytecodeFormat::validateImage(const uint8_t *data, size_t length) {
+BytecodeFormat::Validation BytecodeFormat::validateImage(const uint8_t *data, size_t length, bool allowKernels) {
     if (!data || length < BytecodeFormat::HeaderLength ||
-        (uint16_t(data[2]) | (uint16_t(data[3]) << 8)) != BytecodeFormat::Version) {
+        (uint16_t(data[2]) | (uint16_t(data[3]) << 8)) != (allowKernels ? 8 : BytecodeFormat::Version)) {
         return Validation::Invalid;
     }
     BytecodeFormat::Image view;
-    if (!BytecodeFormat::parseImage(data, length, view)) {
+    if (!BytecodeFormat::parseImage(data, length, view, allowKernels)) {
         return Validation::Invalid;
     }
     const uint16_t globals = view.globalCount;
@@ -147,7 +147,7 @@ BytecodeFormat::Validation BytecodeFormat::validateImage(const uint8_t *data, si
             const uint32_t end =
                 owner < 0 ? (functions > 0 ? read16(function(0)) : codeLength) : base + read16(function(owner) + 2);
             const uint8_t opcode = code[pc];
-            const uint32_t size = BytecodeFormat::instructionLength(opcode);
+            const uint32_t size = BytecodeFormat::instructionLength(opcode, allowKernels);
             if (size == 0 || pc >= end || size > end - pc ||
                 (pc + size == end && opcode != (owner < 0 ? Opcode::HALT : Opcode::RET))) {
                 return Validation::Invalid;
@@ -160,7 +160,7 @@ BytecodeFormat::Validation BytecodeFormat::validateImage(const uint8_t *data, si
             if ((opcode == Opcode::PUSH_STRING || opcode == Opcode::FORMAT_VALUE) && value >= strings) {
                 return Validation::Invalid;
             }
-            if (opcode == Opcode::CALL_NATIVE && value == 0) {
+            if ((opcode == Opcode::CALL_NATIVE || opcode == Opcode::CALL_KERNEL) && value == 0) {
                 return Validation::Invalid;
             }
             if (opcode == Opcode::NEW_OBJECT || opcode == Opcode::CALL_NUMPY) {

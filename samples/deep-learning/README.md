@@ -2,7 +2,7 @@
 
 Pythonの層定義と[実行データ](fc/case.json)をCLIへ渡す。初期例は[全結合層](fc/fully-connected.py)1個、2件のバッチ、二乗誤差で、重み更新・学習ループ・Python VMは含めない。
 
-現在は、活性化関数つきの順伝播式の解析、バッチ化、二乗誤差の平均損失、自動微分、式の簡約、LaTeXと導出HTMLの出力まで実装している。`analyze`で数式を確認できる。`generate`・`run`は`CppKernelGenerator.generate`の未実装エラーで終了コード1となる。C++生成・数値実行は今後の作業。
+現在は、活性化関数つきの順伝播式の解析、バッチ化、二乗誤差の平均損失、自動微分、式の簡約、LaTeXと導出HTMLの出力まで実装している。`analyze`で数式を確認できる。`generate`・`run`は`CppKernelGenerator.generate`の未実装エラーで終了コード1となる。通常CLIの単独C++生成・数値実行は今後の作業。VM連携用の生成・実行APIは下記の別経路として実装している。
 
 サンプルの`sigmoid`は解析器の組込み関数であり、このPythonファイル自体をCPythonで実行する入口ではない。`exp`・`tanh`・`relu`も使用できる。モジュール直下に四則演算と組込み関数の単一`return`で定義した純粋スカラー関数も、呼出し位置に展開して自動微分する。利用者が逆伝播を定義する必要はない。
 
@@ -68,5 +68,15 @@ HTMLの表示にはブラウザー標準のMathMLを使い、MathJax・外部CDN
 - [tensor-derivation.ts](../../web/diagram/ts/python/tensor-derivation.ts)：導出の記録とLaTeX・HTMLレポート。
 - [tensor-compiler.ts](../../web/diagram/ts/python/tensor-compiler.ts)：公開入口と各段階の接続。C++生成は未実装。
 - [tensor.cpp](../../runtime/tensor/src/tensor.cpp)：CPU配列の確保。
+
+## Python VMとの接続API
+
+[tensor-vm.ts](../../web/diagram/ts/python/tensor-vm.ts)の`createTensorVmLayer`で簡約済みの数式から配列とカーネル引数を決め、`TensorVmCompiler`の`createModule`・`analyze`・`generateCpp`・`generateBytecode`を使う。C++生成は[専用生成器](../../web/diagram/ts/python/tensor-vm-cpp.ts)が担当する。Node.jsから`analyze`を使う場合は、`readDeviceApi`で読んだ`web/public/diagram/device/device-api.json`の定義を第3引数へ渡す。
+
+生成したPythonは入力・重み・教師値・保存値・勾配の配列をVM上に確保し、順伝播・損失・逆伝播を`launch`で同期呼出しする。C++は配列の借用領域へ直接読み書きする。ヘッダーは`tensor_model_vm.h`として保存し、対応するC++ソースと[runtime/tensor/src/tensor_vm.cpp](../../runtime/tensor/src/tensor_vm.cpp)をホストへリンクする。VMとtensorの両includeディレクトリーを指定する。
+
+ホストは既存のprint APIを登録し、同じ生成結果の`VmTensorKernelSet`とVMから`VmTensorRuntime`を構築する。`bindTensorRuntime`で登録した後、`startTensor`で同じ集合ハッシュのversion 8イメージを開始し、通常の`tick`で進める。使用後はVMを停止し、`bindTensorRuntime(nullptr)`で解除してからランタイムを破棄する。既存Windows／Colabホストへの自動組込み・起動はまだ追加していない。
+
+既存の`fc/case.json`と同じデータを使って、VM用Python、C++、バイトコードを生成し、型診断0件・3カーネルの呼出し・集合ハッシュの一致を確認した。C++のビルドやVMによる数値計算は行っていない。
 
 PowerShellからWindows版Node.jsでTypeScriptを直接読み込み、既存の`fc/case.json`による`analyze`と、簡約前後のIR・LaTeX・導出HTMLの保存を確認した。HTML内のMathMLのXML構文も確認した。空白を含むWindowsの出力パスも確認済み。CLIのバンドル・C++ビルド・TeXのコンパイルは行っていない。カーネルの数値実行・数値微分との比較・ブラウザー実画面・新規の模擬テストも未確認。上記コマンドで配布CLIを使用する場合は、利用者側でCLIを再ビルドする。

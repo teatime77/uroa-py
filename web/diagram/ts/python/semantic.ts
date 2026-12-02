@@ -18,7 +18,7 @@ import {
 } from "./syntax.js";
 import { collectScopeGlobals } from "./global-scope";
 import { analyzePythonKernels, isKernelFunction } from "./kernel";
-import type { PythonKernelAnalysis, PythonKernelLaunch } from "./kernel";
+import type { PythonKernelAnalysis, PythonKernelLaunch, PythonKernelFunction } from "./kernel";
 import { bindModuleArguments, readModuleDefinitions } from "./module-api";
 import { fetchAsset } from "@shared/assets";
 import type { ModuleCallBinding, ModuleDefinition } from "./module-api";
@@ -259,7 +259,7 @@ export interface PythonDiagnostic {
  */
 export interface PythonAnalysis {
     /** APIの利用可能範囲を決めた実行先。解析器の実装は共通、解析状態は個別に所有する。 */
-    target: "esp32" | "browser";
+    target: "esp32" | "browser" | "cpu";
     /** RPC専用解析だけが持つimportと代理変数。通常の実行・転送入口では生成を拒否する。 */
     remote?: { imports: ReadonlyMap<Statement, readonly PythonVariable[]> };
     /** カーネルの宣言・独立した数値型・ヘルパー。通常VMの配置とは分離する。 */
@@ -301,7 +301,9 @@ export interface PythonAnalysis {
 /** remote.tsが独立した2ソースの解析へ渡す、実行先と生成済み代理クラスの公開名。 */
 export interface PythonAnalysisOptions {
     /** 省略時は従来どおりESP32の機器APIを使う。 */
-    target?: "esp32" | "browser";
+    target?: "esp32" | "browser" | "cpu";
+    /** CPU用生成器から渡す、Python本体を持たない数値カーネルの署名。 */
+    externalKernels?: readonly PythonKernelFunction[];
     /** RPC専用解析の許可。ブラウザ側は空の表、ESP32側は公開定義だけを渡す。 */
     remote?: { objects: ReadonlyMap<string, DeviceClass> };
 }
@@ -746,7 +748,7 @@ class PythonResolver {
         this.nativeFunctions = new Map(api.functions.map(item => [item.name, item]));
         this.kernelAnalysis = analyzePythonKernels(module, (node, message) => {
             this.fail(node, message);
-        });
+        }, options.externalKernels);
     }
 
     /**
@@ -2281,8 +2283,8 @@ class PythonResolver {
  * @returns 名前の束縛・型・呼出し先・公開フィールドと意味診断。
  */
 export function resolvePython(module: Module, api: DeviceApi, options: PythonAnalysisOptions = {}): PythonAnalysis {
-    // 現在のブラウザホストはprintだけを接続する。NumPyは独立した組込みモジュールとして共用する。
-    const available = options.target === "browser" ? { ...api, classes: [],
+    // ブラウザーとCPUはprintだけを接続する。NumPyは独立した組込みモジュールとして共用する。
+    const available = options.target === "browser" || options.target === "cpu" ? { ...api, classes: [],
         functions: api.functions.filter(fn => fn.name === "print") } : api;
     return new PythonResolver(module, available, options).resolve();
 }

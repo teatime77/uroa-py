@@ -296,7 +296,7 @@ class BytecodeGenerator {
       * @throws SyntaxError 意味診断があるか、数値カーネルを含む場合。
      */
     constructor(/** 同じ構文木に対応する、診断のない意味解析結果。 */ private readonly analysis: PythonAnalysis,
-        /** ブラウザ用の専用生成入口だけが渡す、同じ解析結果の登録情報。 */ private readonly kernelManifest?: NumericKernelManifest,
+        /** 専用生成入口が渡す、同じ解析結果の登録情報。 */ private readonly kernelManifest?: Pick<NumericKernelManifest, "kernelSetHash" | "kernels">,
         /** RPC専用生成だけに許す。単独実行の入口では必ずfalse。 */ remoteDraft = false) {
         this.module = analysis.module;
         const module = this.module;
@@ -1881,6 +1881,20 @@ export function generateBytecode(analysis: PythonAnalysis): Uint8Array {
  * 既存のESP32送信入口はversion 7とカーネル拒否を維持する。
  */
 export function generateBrowserBytecode(analysis: PythonAnalysis, manifest: NumericKernelManifest): Uint8Array {
+    return new BytecodeGenerator(analysis, manifest).generateBytecode();
+}
+
+/**
+ * @brief CPUカーネル集合と結合したversion 8のイメージを生成する。
+ * @param analysis CPU用に解析した制御コード。
+ * @param manifest 同じ制御コードへ登録した外部カーネルのID・引数型と集合ハッシュ。
+ * @return 96バイトのヘッダーとCALL_KERNELを含むバイトコード。
+ */
+export function generateCpuBytecode(analysis: PythonAnalysis,
+    manifest: Pick<NumericKernelManifest, "kernelSetHash" | "kernels">): Uint8Array {
+    if (analysis.target !== "cpu") {
+        throw new Error("CPU用に解析したモジュールが必要です");
+    }
     return new BytecodeGenerator(analysis, manifest).generateBytecode();
 }
 

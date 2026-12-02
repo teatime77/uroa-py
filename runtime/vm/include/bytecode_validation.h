@@ -20,9 +20,11 @@ namespace BytecodeFormat {
      * @brief ヘッダー・型表・文字列・関数・命令と参照先を全件検証する。
      * @param data 検証中は不変のイメージ。バンドルや転送フレームは含めない。
      * @param length イメージの全長。
+     * @param allowKernels trueならversion 8を検証する。既定は従来どおりversion 7だけ。
      * @return 不正な構造と検証領域の確保失敗を区別する。
      * @details ESP32のProgramServiceから移した同じ検証。ABI表との一致はVMが開始・呼出し時に検査する。
-     * version 8のカーネル検証は既存のブラウザーホストが担当し、この入口では受理しない。
+     * CPU用のstartTensorはallowKernels=trueでversion 8を検証し、集合の照合をVM側で追加する。
+     * 既存のversion 7受信器とColabの通常入口は、引数を省略して従来どおり検証する。
      */
-    Validation validateImage(const uint8_t *data, size_t length);
+    Validation validateImage(const uint8_t *data, size_t length, bool allowKernels = false);
 }

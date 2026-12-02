@@ -1,8 +1,8 @@
 /** 通常版の公開ファイルと、Colab単一HTMLの埋込み資産を同じ読込み箇所へ渡す。 */
 import { embeddedAssets } from "./embedded-assets";
 
-/** ViteのColabビルドでだけtrueになる。通常Web版の実行経路は維持する。 */
-export const isColab = import.meta.env.MODE === "colab";
+/** ViteのColabビルドでだけtrueになる。Node.jsで型解析を使う場合のenv未定義も許可する。 */
+export const isColab = import.meta.env?.MODE === "colab";
 
 /** アイコンの公開URLを、Colab版では埋込み画像のdata URLへ置き換える。 */
 export function imageURL(path: string): string {

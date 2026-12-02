@@ -93,14 +93,19 @@ function constantInteger(term: Term): number | undefined {
 }
 
 /**
- * カーネル本体を通常のVM推論から分離し、静的にCへ渡せる範囲だけを検査する。
+ * @brief カーネル本体を通常のVM推論から分離し、静的にCへ渡せる範囲だけを検査する。
  * 配列の値・添字範囲・オーバーフロー・ゼロ除算・有限性は検査しない。
  * 出力はout[i]だけ、iは再代入禁止。入力の読取りと出力の書込みを別モードとして追跡する。
  * ヘルパーは注釈付きのスカラー関数だけとし、大域参照・循環呼出し・副作用を拒否する。
+ * @param module 解析するモジュール。
+ * @param report 診断を元の位置へ記録する処理。
+ * @param external 本体を検査・生成せずに使用する、生成器由来の外部署名。
+ * @return カーネルとヘルパーの型・呼出し情報。
  */
 export function analyzePythonKernels(
     module: Module,
-    report: (node: AbstractSyntaxNode, message: string) => void
+    report: (node: AbstractSyntaxNode, message: string) => void,
+    external: readonly PythonKernelFunction[] = []
 ): PythonKernelAnalysis {
     const kernels = new Map<string, PythonKernelFunction>();
     const helpers = new Map<string, PythonKernelFunction>();
@@ -179,6 +184,16 @@ export function analyzePythonKernels(
                     kernels.set(node.name, signature(node, true));
                 }
             }
+        }
+    }
+
+    // 外部生成カーネルは署名だけを受け取り、Pythonの本体を検査・生成しない。
+    for (const entry of external) {
+        if (functions.has(entry.node.name) || kernels.has(entry.node.name)) {
+            fail(entry.node, `外部カーネルの名前が重複しています: ${entry.node.name}`);
+        }
+        else {
+            kernels.set(entry.node.name, entry);
         }
     }
 
@@ -523,7 +538,9 @@ export function analyzePythonKernels(
     };
 
     for (const kernel of kernels.values()) {
-        checkFunction(kernel);
+        if (!external.includes(kernel)) {
+            checkFunction(kernel);
+        }
     }
     return { kernels, helpers, types, locals, calls };
 }

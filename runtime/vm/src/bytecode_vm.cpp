@@ -18,6 +18,7 @@
 #include <uroa_wire.generated.h>
 #include "bytecode_vm.h"
 #include "bytecode_format.h"
+#include "bytecode_validation.h"
 #include "numpy_native.h"
 #include <cstring>
 #include <cmath>
@@ -406,6 +407,7 @@ void BytecodeVM::stop() {
         state = State::Stopped;
     }
     code_ = nullptr;
+    tensorImage_ = false;
     table_ = nullptr;
     types_ = nullptr;
     typeCount_ = 0;
@@ -478,6 +480,49 @@ bool BytecodeVM::bindNativeApi(const NativeApi *api) {
  * 大域1024/スタック1024/ユーザー関数64段の上限はバイナリ形式の上限とは別の実行上限。
  */
 bool BytecodeVM::start(const uint8_t *image, size_t length) {
+    return startImage(image, length, BytecodeFormat::DefaultKernelSupport);
+}
+
+/**
+ * @brief CPU集合と照合したversion 8イメージを検証して開始する。
+ * @param image 借用するバイトコード。
+ * @param length 全バイト数。
+ * @return 検証と実行開始に成功すればtrue。
+ */
+bool BytecodeVM::startTensor(const uint8_t *image, size_t length) {
+    if (!tensorRuntime_ || !tensorHash_ || !tensorArgumentCount_ || !tensorInvoke_) {
+        return fail(Error::NativeUnavailable);
+    }
+    const auto validation = BytecodeFormat::validateImage(image, length, true);
+    if (validation != BytecodeFormat::Validation::Ok) {
+        return fail(validation == BytecodeFormat::Validation::Memory ? Error::Memory : Error::Format);
+    }
+    BytecodeFormat::Image view;
+    if (!BytecodeFormat::parseImage(image, length, view, true) || !view.kernelHash) {
+        return fail(Error::Format);
+    }
+    if (std::memcmp(view.kernelHash, tensorHash_, 32) != 0) {
+        return fail(Error::AbiMismatch);
+    }
+    for (uint32_t position = 0; position < view.codeLength;) {
+        const uint8_t opcode = view.code[position];
+        if (opcode == Opcode::CALL_KERNEL &&
+            tensorArgumentCount_(tensorRuntime_, read16(view.code + position + 1)) == UINT16_MAX) {
+            return fail(Error::NativeUnavailable);
+        }
+        position += BytecodeFormat::instructionLength(opcode, true);
+    }
+    return startImage(image, length, true);
+}
+
+/**
+ * @brief 許可した形式のイメージからVMの実行状態を初期化する。
+ * @param image 借用するバイトコード。
+ * @param length 全バイト数。
+ * @param allowKernels version 8を許可する場合true。
+ * @return 初期化してRunningになればtrue。
+ */
+bool BytecodeVM::startImage(const uint8_t *image, size_t length, bool allowKernels) {
     stop();
     state = State::Idle;
     error = Error::None;
@@ -494,16 +539,24 @@ bool BytecodeVM::start(const uint8_t *image, size_t length) {
     floor_ = 0;
     base_ = 0;
     resultSlots_ = 1;
+    tensorImage_ = false;
     BytecodeFormat::Image view;
-    if (!BytecodeFormat::parseImage(image, length, view)) {
+    if (!BytecodeFormat::parseImage(image, length, view, allowKernels)) {
         return fail(Error::Format);
     }
     globalCount = view.globalCount;
+    if (view.kernelHash) {
+        const uint8_t *hash = tensorHash_;
 #ifdef __EMSCRIPTEN__
-    if (view.kernelHash && (!kernelApi_ || std::memcmp(view.kernelHash, kernelApi_->hash, 32) != 0)) {
-        return fail(Error::AbiMismatch);
-    }
+        if (!hash && kernelApi_) {
+            hash = kernelApi_->hash;
+        }
 #endif
+        if (!hash || std::memcmp(view.kernelHash, hash, 32) != 0) {
+            return fail(Error::AbiMismatch);
+        }
+        tensorImage_ = true;
+    }
     globalRootCount_ = view.globalRootCount;
     functionCount_ = view.functionCount;
     codeLength_ = view.codeLength;
@@ -1424,7 +1477,7 @@ void BytecodeVM::step() {
     // PC・命令数・スタックを更新する前に停止し、通常Stopとは別に値と所有機器を保持する。
     const uint8_t instruction = code_[pc];
     const uint8_t opcode = instruction & BytecodeFormat::OpcodeMask;
-    const uint32_t size = BytecodeFormat::instructionLength(opcode);
+    const uint32_t size = BytecodeFormat::instructionLength(opcode, tensorImage_ || BytecodeFormat::DefaultKernelSupport);
     if (size == 0 || size > end_ - pc) {
         fail(Error::Format);
         return;
@@ -1674,11 +1727,16 @@ void BytecodeVM::step() {
         case Opcode::GC_LOOP:
             collectHeap(operand);
             break;
-#ifdef __EMSCRIPTEN__
         case Opcode::CALL_KERNEL:
-            callKernel(operand);
-            break;
+            if (tensorRuntime_ && tensorImage_) {
+                callNativeTensorKernel(operand);
+            }
+#ifdef __EMSCRIPTEN__
+            else {
+                callKernel(operand);
+            }
 #endif
+            break;
     }
 }
 
@@ -1693,6 +1751,37 @@ void BytecodeVM::tick(uint32_t budget) {
     for (uint32_t count = 0; count < budget && state == State::Running && !yielded_; ++count) {
         step();
     }
+}
+
+/**
+ * @brief スタック上の配列をCPUカーネルへ貸し出し、正常復帰時にNoneへ置換する。
+ * @param id 登録済みのカーネルID。
+ */
+void BytecodeVM::callNativeTensorKernel(uint16_t id) {
+    if (!tensorRuntime_ || !tensorArgumentCount_ || !tensorInvoke_) {
+        fail(Error::NativeUnavailable);
+        return;
+    }
+    const uint16_t count = tensorArgumentCount_(tensorRuntime_, id);
+    if (count == UINT16_MAX) {
+        fail(Error::NativeUnavailable);
+        return;
+    }
+    if (sp < floor_ || uint32_t(count) + 1 > sp - floor_) {
+        fail(Error::StackUnderflow);
+        return;
+    }
+    const uint32_t begin = sp - count - 1;
+    const Error result = tensorInvoke_(tensorRuntime_, id, stack_.get() + begin, uint16_t(count + 1));
+    if (result != Error::None) {
+        fail(result);
+        return;
+    }
+    sp = begin;
+    Value value;
+    value.type = Type::None;
+    push(value);
+    yielded_ = true;
 }
 
 #ifdef __EMSCRIPTEN__
@@ -1774,7 +1863,7 @@ bool BytecodeVM::releaseBrowserCall() {
  */
 bool BytecodeVM::bindKernelApi(const KernelApi *api) {
     if (state == State::Running || state == State::Paused ||
-        (api && (!api->hash || !api->argumentCount || !api->invoke))) {
+        (api && (tensorRuntime_ || !api->hash || !api->argumentCount || !api->invoke))) {
         return false;
     }
     kernelApi_ = api;
@@ -1839,7 +1928,7 @@ bool BytecodeVM::configureDebugPoints(const uint16_t *points, uint32_t count, co
     uint32_t selected = 0;
     for (uint32_t at = 0; at < length;) {
         const uint8_t opcode = code[at] & BytecodeFormat::OpcodeMask;
-        const uint32_t size = BytecodeFormat::instructionLength(opcode);
+        const uint32_t size = BytecodeFormat::instructionLength(opcode, tensorImage_ || BytecodeFormat::DefaultKernelSupport);
         if (size == 0 || size > length - at || (selected < count && points[selected] < at)) {
             return false;
         }

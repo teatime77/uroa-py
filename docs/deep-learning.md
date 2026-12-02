@@ -384,6 +384,10 @@ CPU実行版を残しておくと、CUDAやWebGPUで生成したコードの正�
 
 [CLIのanalyze](../samples/deep-learning/README.md)で簡約前後のIR、LaTeX、導出HTMLを確認できる。簡約は[tensor-simplify.ts](../web/diagram/ts/python/tensor-simplify.ts)、数式整形は[tensor-latex.ts](../web/diagram/ts/python/tensor-latex.ts)が担当する。C++生成・CPUでの数値実行は後続の段階とする。カーネルの数値実行や数値微分との比較はまだ行っていない。
 
+Python VMへの接続は[tensor-vm.ts](../web/diagram/ts/python/tensor-vm.ts)、[tensor-vm-cpp.ts](../web/diagram/ts/python/tensor-vm-cpp.ts)、[tensor_vm.cpp](../runtime/tensor/src/tensor_vm.cpp)に実装した。固定配列の対応、Python制御コードへの変換、VM接続用C++生成、version 8のネイティブ検証・開始、CPUカーネルの同期呼出しを扱う。通常のネイティブ入口はversion 7のままで、登録したCPU集合を使う場合だけstartTensorを使う。既存のブラウザー用KernelApiも維持している。
+
+既存の全結合層サンプルについて、VM用Python・C++ソース・バイトコードの生成、型解析、集合ハッシュの対応まで確認した。C++ビルドとVMでの数値実行は未確認。Windows／Colabホストへの組込み・起動と、通常CLIの単独C++生成・実行は別の作業である。
+
 ## 13. 数式処理・可視化を独立した機能にする
 
 MkFnの[畳み込み層の導出例](../../mkfn/html/ConvolutionalLayer.html)と同様に、順伝播式から自動微分で逆伝播式を導き、式を簡約するまでの過程をLaTeXで表示する。最終式だけでなく途中の導出を、微分器・簡約器の実装と同時に開発する。

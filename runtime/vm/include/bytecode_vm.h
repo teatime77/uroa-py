@@ -8,6 +8,13 @@
 #include <memory>
 #include "bytecode_heap.h"
 
+namespace uroa::tensor {
+    /**
+     * @brief CPUカーネルとの同期接続。宣言の正本はruntime/tensor/include/tensor_vm.h。
+     */
+    class VmTensorRuntime;
+}
+
 /**
  * @brief loop()だけが操作するVM。機器の実装は外部のNativeApiから接続する。
  */
@@ -230,6 +237,25 @@ class BytecodeVM {
      */
     bool bindNativeApi(const NativeApi *api);
     /**
+     * @brief 停止中に、PC／Colab用のCPU数値カーネル接続を登録または解除する。
+     * @param runtime このVMを登録先とする接続。nullで解除する。
+     * @return 登録できればtrue。Running・Paused、または別VM用の接続ならfalse。
+     * @details 登録元は解除まで接続と生成集合の寿命を保証する。実装はtensor_vm.cpp。
+     * ブラウザーKernelApiとは別のネイティブ用接続で、同時には登録しない。
+     * 通常VMはtensorライブラリーをリンクせずに使用できる。
+     */
+    bool bindTensorRuntime(uroa::tensor::VmTensorRuntime *runtime);
+    /**
+     * @brief CPUカーネル集合付きのイメージを検証して実行開始する。
+     * @param image 停止または実行終了まで不変に保持するバイトコード。
+     * @param length バイトコードの全バイト数。
+     * @return 登録集合との一致と検証・開始に成功したらtrue。
+     * @details bindTensorRuntimeで登録した集合のハッシュと全CALL_KERNELのIDを開始前に照合する。
+     * version 8の全体検証後に実行する。引数の個数・型・長さは各呼出し時に検査する。
+     * 既存のstartとversion 7検証は、通常のネイティブ入口ではversion 8を引き続き拒否する。
+     */
+    bool startTensor(const uint8_t *image, size_t length);
+    /**
      * @brief 構造検証済みイメージを借用して開始する。
      * @param image BytecodeDebuggerによる命令先頭bit7以外は不変のバッファ。
      * @param length 全長。
@@ -448,6 +474,30 @@ class BytecodeVM {
      * @param id 単一ネイティブID。
      */
     void callNative(uint16_t id);
+    /**
+     * @brief 登録済みのCPUカーネルへnと配列引数を同期的に渡す。
+     * @param id イメージと登録集合で照合済みのカーネルID。
+     * @details 成功時は引数をNoneへ置換してtickを終える。
+     * 数値計算中はGC・VM再入・停止処理を行わず、呼出しの前後で停止を扱う。
+     * 呼出し元と同じVMに登録されたVmTensorRuntime::invokeを使う。
+     */
+    void callNativeTensorKernel(uint16_t id);
+    /**
+     * @brief 停止中に登録・解除するCPU接続の借用先。
+     */
+    uroa::tensor::VmTensorRuntime *tensorRuntime_ = nullptr;
+    const uint8_t *tensorHash_ = nullptr; ///< 登録集合の借用SHA-256。bindTensorRuntimeで更新する。
+    uint16_t (*tensorArgumentCount_)(uroa::tensor::VmTensorRuntime *, uint16_t) = nullptr; ///< tensorへリンクする場合だけ設定。
+    Error (*tensorInvoke_)(uroa::tensor::VmTensorRuntime *, uint16_t, const Value *, uint16_t) = nullptr; ///< 同期接続。
+    bool tensorImage_ = false; ///< 現在の命令列がカーネル集合付きか。startImageが設定する。
+    /**
+     * @brief 既存の開始処理を、許可したイメージ版で実行する。
+     * @param image 借用するバイトコード。
+     * @param length バイト数。
+     * @param allowKernels カーネル集合付きイメージも許可する場合true。
+     * @return 初期化してRunningになればtrue。
+     */
+    bool startImage(const uint8_t *image, size_t length, bool allowKernels);
 #ifdef __EMSCRIPTEN__
     /**
      * @brief スタックのnと明示引数を保持したまま同期実行し、Noneへ置換してtickを終える。
