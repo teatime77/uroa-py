@@ -4,7 +4,7 @@
  */
 import { spawn } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, join, resolve, sep } from "node:path";
+import { basename, join, posix, resolve, sep } from "node:path";
 import { analyzeTrainingBatch, createSquaredErrorLoss, parseLayerSource, TensorSimplifier } from "../diagram/ts/python/tensor/tensor-compiler";
 import { TensorVariable } from "../diagram/ts/python/tensor/tensor-ir";
 import { parsePython } from "../diagram/ts/python/parser";
@@ -15,6 +15,22 @@ import { createTensorVmLayer, TensorVmCompiler } from "../diagram/ts/python/tens
 import type { TensorVmAnalysis, TensorVmCppArtifact } from "../diagram/ts/python/tensor/tensor-vm";
 import { readDeepLearningCase } from "./dl-case";
 import type { DeepLearningCase } from "./dl-case";
+import { getMsvcEnvironment } from "./dl-msvc";
+import { toWslPath } from "./dl-wsl";
+
+/**
+ * @brief データセット学習へ接続するときのVM生成条件。
+ */
+export interface TensorVmGenerationOptions {
+    /**
+     * @brief 末尾の不完全バッチを損失・勾配から除くため、サンプルごとの損失係数を加える。
+     */
+    readonly sampleWeights?: boolean;
+    /**
+     * @brief モデルの確保だけでVMを終了し、PCホストが同じVM配列で計算を繰り返す。
+     */
+    readonly initializationOnly?: boolean;
+}
 
 /**
  * @brief 終了時にモデルから取り出すfloat32配列のフィールド。
@@ -90,9 +106,13 @@ export interface DeepLearningVmProgram {
      */
     readonly bytecode: Uint8Array;
     /**
-     * @brief 後続の結果取得用の配置。現在は生成・使用しない。
+     * @brief 同じ解析から解決したモデルと結果の配置。
      */
-    readonly results?: TensorVmResultLayout;
+    readonly results: TensorVmResultLayout;
+    /**
+     * @brief sampleWeightsを指定した場合の、バッチ内の損失係数配列。
+     */
+    readonly sampleWeights?: TensorVmResultField;
 }
 
 /**
@@ -102,10 +122,11 @@ export interface DeepLearningVmProgram {
  * 逆伝播は順伝播式から生成する。ファイル保存・ビルド・実行は行わない。
  * @param case_ 読込み済みの実行条件。sourcePathから層のPython定義を読む。
  * @param api CPU用解析で使用する、正本から読込み済みのdevice API。
+ * @param options サンプル別の損失係数と、初期化だけを行う制御コードの指定。
  * @return C++・バイトコード・結果配置を一組にした生成結果。
  */
 export async function generateDeepLearningVmProgram(case_: DeepLearningCase,
-    api: DeviceApi): Promise<DeepLearningVmProgram> {
+    api: DeviceApi, options: TensorVmGenerationOptions = {}): Promise<DeepLearningVmProgram> {
     const source = await readFile(case_.sourcePath, "utf8");
     const layer = parseLayerSource(source, case_.className, case_.constructorArguments,
         Object.keys(case_.inputs), [case_.outputName]);
@@ -116,7 +137,23 @@ export async function generateDeepLearningVmProgram(case_: DeepLearningCase,
         targetName += "_";
     }
     const target = new TensorVariable(targetName, layer.outputs[0].shape, -1);
-    const training = analyzeTrainingBatch(layer, createSquaredErrorLoss(layer.outputs[0], target), case_.batchSize);
+    names.add(targetName);
+    let weightName = "sampleWeight";
+    while (names.has(weightName)) {
+        weightName += "_";
+    }
+    const weight = new TensorVariable(weightName, [], -1);
+    const loss = createSquaredErrorLoss(layer.outputs[0], target);
+    // 最終バッチの有効な行にB/N、空き行に0を渡すと、既存のバッチ平均が実件数Nの平均になる。
+    const sampleLoss = options.sampleWeights ? {
+        ...loss, inputs: [...loss.inputs, weight], equations: loss.equations.map(equation => ({
+            ...equation, value: {
+                kind: "binary" as const, operator: "*" as const, left: equation.value,
+                right: { kind: "load" as const, tensor: weight, indices: [], charPos: -1 }, charPos: -1
+            }
+        }))
+    } : loss;
+    const training = analyzeTrainingBatch(layer, sampleLoss, case_.batchSize);
     const simplified = new TensorSimplifier().simplifyDerivative(training.differentiated);
     const mapping = createTensorVmLayer({ ...training, simplified });
     const original = parsePython(source);
@@ -136,7 +173,7 @@ export async function generateDeepLearningVmProgram(case_: DeepLearningCase,
         modelName += "_";
     }
     const control = `${source}\n\n${modelName} = ${case_.className}(${arguments_.join(", ")})\n`
-        + `${modelName}.forward()\n${modelName}.loss()\n${modelName}.backward()\n`;
+        + (options.initializationOnly ? "" : `${modelName}.forward()\n${modelName}.loss()\n${modelName}.backward()\n`);
     const compiler = new TensorVmCompiler();
     const module = compiler.createModule(parsePython(control), mapping);
     const analysis = await compiler.analyze(module, mapping, api);
@@ -145,7 +182,29 @@ export async function generateDeepLearningVmProgram(case_: DeepLearningCase,
     }
     const cpp = await compiler.generateCpp(mapping);
     const bytecode = compiler.generateBytecode(analysis, cpp);
-    return { case: case_, controlSource: module.source!, analysis, cpp, bytecode };
+    const model = analysis.python.globals.get(modelName)!;
+    const owner = analysis.python.api.classes.find(item => model.type?.kind === "object" && item.id === model.type.classId)!;
+    /**
+     * @brief 数式変数をモデル本体のフィールド位置へ対応付ける。
+     * @param tensor 同じ生成で割り当てた配列の数式変数。
+     * @param name 出力結果へ使う元の名前。
+     * @return フィールド位置・名前・論理形状。
+     */
+    const field = (tensor: TensorVariable, name = tensor.name): TensorVmResultField => {
+        const array = mapping.arrays.find(item => item.tensor === tensor)!;
+        const definition = owner.fields.find(item => item.name === array.fieldName)!;
+        return { fieldIndex: definition.id - 1, name, shape: tensor.shape };
+    };
+    const output = training.batch.bindings.find(binding => binding.original === layer.outputs[0])!.batched;
+    const results: TensorVmResultLayout = {
+        modelGlobalSlot: model.slot, modelClassId: owner.id, modelFieldCount: owner.fields.length,
+        output: field(output), loss: field(mapping.lossValue!.tensor),
+        gradients: simplified.gradients.map(gradient => field(gradient.gradient,
+            training.batch.bindings.find(binding => binding.batched === gradient.input)?.original.name ?? gradient.input.name))
+    };
+    const sampleWeights = options.sampleWeights
+        ? field(mapping.arrays.find(array => array.tensor.name === weightName)!.tensor) : undefined;
+    return { case: case_, controlSource: module.source!, analysis, cpp, bytecode, results, sampleWeights };
 }
 
 /**
@@ -249,6 +308,10 @@ int main(int argc, char **argv) {
  */
 export interface DeepLearningVmProject {
     /**
+     * @brief Windowsから既定のWSLを使ってビルド・実行する場合はtrue。省略時は同じOSで行う。
+     */
+    readonly wsl?: boolean;
+    /**
      * @brief 保存したコードと結果配置の生成元。
      */
     readonly program: DeepLearningVmProgram;
@@ -267,7 +330,7 @@ export interface DeepLearningVmExecutable {
      */
     readonly project: DeepLearningVmProject;
     /**
-     * @brief program.exeの絶対パス。
+     * @brief Windows側または同じOS側で参照する実行ファイルの絶対パス。WSL/Linux版はprogram。
      */
     readonly path: string;
 }
@@ -305,7 +368,7 @@ export interface DeepLearningVmResult {
 }
 
 /**
- * @brief PowerShell上のCLIから生成・ビルド・実行を明示的に呼ぶ。WSLは使わない。
+ * @brief CLIから生成・ビルド・実行を明示的に呼ぶ。project.wsl指定時はC++処理をWSLで行う。
  */
 export class DeepLearningVmRunner {
     /**
@@ -332,6 +395,7 @@ export class DeepLearningVmRunner {
     async generate(casePath: string, outputDirectory: string): Promise<DeepLearningVmProject> {
         const directory = resolve(outputDirectory);
         await rm(join(directory, "program.exe"), { force: true });
+        await rm(join(directory, "program"), { force: true });
         await rm(join(directory, "result.json"), { force: true });
         // 途中で失敗した場合に、前回の生成物を新しい組として使わせない。
         for (const name of ["control.py", "tensor_model_vm.h", "tensor_model_vm.cpp", "main.cpp", "program.bin"]) {
@@ -357,32 +421,46 @@ export class DeepLearningVmRunner {
      * @brief 生成C++・PCホスト・共有VM・tensorをC++17のデバッグ設定でビルドする。
      * @details 既存ビルド処理と同じくspawnのshell:falseを使い、パスは別々の引数で渡す。
      * ビルド前に古い実行ファイルを除き、失敗時は例外を返す。実行は行わない。
+     * WindowsのMSVCはdl-msvc.tsで開発環境を自動検出し、子プロセスだけへ適用する。
+     * project.wslがtrueなら入力・出力パスを変換してWSLのg++を起動し、Linux版programを作る。
      * @param project 同じ生成呼出しが保存したプログラム。
-     * @param compiler コンパイラーのパス。省略時はcl.exe。Windows版g++も指定できる。
+     * @param compiler 実行先OSのコンパイラー。省略時はWindowsでcl.exe、WSL/Linuxでg++。
      * @return ビルドが成功した実行ファイル。
      */
-    async build(project: DeepLearningVmProject, compiler = "cl.exe"): Promise<DeepLearningVmExecutable> {
-        const path = join(project.directory, "program.exe");
+    async build(project: DeepLearningVmProject,
+        compiler = process.platform === "win32" && !project.wsl ? "cl.exe" : "g++"): Promise<DeepLearningVmExecutable> {
+        const binaryName = process.platform === "win32" && !project.wsl ? "program.exe" : "program";
+        const path = join(project.directory, binaryName);
         await rm(path, { force: true });
-        const includes = [project.directory, "platforms/pc/include", "runtime/vm/include", "runtime/tensor/include",
-            "runtime/protocol/include"].map(directory => resolve(this.repositoryRoot, directory));
-        const sources = [join(project.directory, "main.cpp"), join(project.directory, "tensor_model_vm.cpp"),
-            ...["platforms/pc/src/tensor_program.cpp", "runtime/tensor/src/tensor_vm.cpp",
+        const root = project.wsl ? await toWslPath(this.repositoryRoot) : this.repositoryRoot;
+        const directory = project.wsl ? await toWslPath(project.directory) : project.directory;
+        const buildJoin = project.wsl ? posix.join : join;
+        const binary = buildJoin(directory, binaryName);
+        const includes = [directory, ...["platforms/pc/include", "runtime/vm/include", "runtime/tensor/include",
+            "runtime/protocol/include"].map(include => buildJoin(root, include))];
+        const sources = [buildJoin(directory, "main.cpp"), buildJoin(directory, "tensor_model_vm.cpp"),
+            ...["platforms/pc/src/tensor_program.cpp", "platforms/pc/src/mnist.cpp", "runtime/tensor/src/tensor_vm.cpp",
                 "runtime/vm/src/bytecode_vm.cpp", "runtime/vm/src/bytecode_format.cpp",
                 "runtime/vm/src/bytecode_validation.cpp", "runtime/vm/src/bytecode_heap.cpp",
                 "runtime/vm/src/numpy_native.cpp", "runtime/protocol/src/uroa_wire.generated.cpp"]
-                .map(source => join(this.repositoryRoot, source))];
+                .map(source => buildJoin(root, source))];
         const args = /^cl(?:\.exe)?$/i.test(basename(compiler)) ? [
             "/nologo", "/std:c++17", "/EHsc", "/Od", "/Zi", "/W4", "/utf-8",
             ...includes.map(include => `/I${include}`), ...sources,
             `/Fe${path}`, `/Fo${project.directory}${sep}`, `/Fd${join(project.directory, "compile.pdb")}`,
             "/link", "/DEBUG", `/PDB:${join(project.directory, "program.pdb")}`
         ] : ["-std=c++17", "-O0", "-g", "-Wall", "-Wextra",
-            ...includes.flatMap(include => ["-I", include]), ...sources, "-o", path];
-        console.error(`[ビルド] ${compiler}`);
+            ...includes.flatMap(include => ["-I", include]), ...sources, "-o", binary];
+        console.error(`[ビルド] ${project.wsl ? "WSL " : ""}${compiler}`);
         try {
+            if (project.wsl) {
+                await runVmProcess("wsl.exe", ["--cd", directory, "--exec", compiler, ...args], project.directory);
+                return { project, path };
+            }
             const command = compiler.includes("/") || compiler.includes("\\") ? resolve(compiler) : compiler;
-            await runVmProcess(command, args, project.directory);
+            const environment = process.platform === "win32" && /^cl(?:\.exe)?$/i.test(basename(compiler))
+                ? await getMsvcEnvironment() : process.env;
+            await runVmProcess(command, args, project.directory, environment);
         }
         catch (error) {
             await rm(path, { force: true });
@@ -395,14 +473,21 @@ export class DeepLearningVmRunner {
      * @brief ビルド済みプログラムで順伝播・損失・逆伝播を1バッチ実行する。
      * @details project.directoryを作業ディレクトリーとし、古いresult.jsonを実行前に除く。
      * 子プロセスの出力は診断用として標準エラーへ送る。非0終了・起動失敗は例外とする。
-     * 今回は終了状態だけを確認し、数値結果の取得・表示・result.jsonの保存は行わない。
+     * このメソッドは終了状態だけを確認する。MNISTの数値結果はPCプログラム自身がresult.jsonへ保存する。
      * @param executable ビルドが成功した実行ファイルと、その生成物。
      */
     async run(executable: DeepLearningVmExecutable): Promise<void> {
         await rm(join(executable.project.directory, "result.json"), { force: true });
-        console.error("[実行] VMから順伝播・損失・逆伝播（配列は初期値0、結果出力は未接続）");
-        await runVmProcess(executable.path, [join(executable.project.directory, "program.bin")],
-            executable.project.directory);
+        console.error(`[実行] ${executable.project.wsl ? "WSLの" : ""}生成したPCプログラム`);
+        if (executable.project.wsl) {
+            const directory = await toWslPath(executable.project.directory);
+            await runVmProcess("wsl.exe", ["--cd", directory, "--exec", posix.join(directory, basename(executable.path)),
+                posix.join(directory, "program.bin")], executable.project.directory);
+        }
+        else {
+            await runVmProcess(executable.path, [join(executable.project.directory, "program.bin")],
+                executable.project.directory);
+        }
         console.error("[終了] VMの実行が正常終了しました。");
     }
 }
@@ -412,12 +497,22 @@ export class DeepLearningVmRunner {
  * @param command 実行ファイル名またはパス。
  * @param args 引用符を追加せず、個別に渡す引数。
  * @param directory オブジェクトファイルと生成物を置く作業ディレクトリー。
+ * @param environment この子プロセスだけに適用する環境。省略時は親を引き継ぐ。
  */
-function runVmProcess(command: string, args: string[], directory: string): Promise<void> {
+function runVmProcess(command: string, args: string[], directory: string,
+    environment: NodeJS.ProcessEnv = process.env): Promise<void> {
     return new Promise((resolve_, reject) => {
-        const child = spawn(command, args, { cwd: directory, shell: false, stdio: ["ignore", "pipe", "inherit"] });
+        const child = spawn(command, args, {
+            cwd: directory, env: environment, shell: false, windowsHide: true, stdio: ["ignore", "pipe", "inherit"]
+        });
         child.stdout.pipe(process.stderr);
-        child.once("error", reject);
+        child.once("error", error => {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+                reject(new Error(`実行ファイルが見つかりません: ${command}。インストール先・PATH・--cxxの指定を確認してください。`));
+                return;
+            }
+            reject(error);
+        });
         child.once("close", (code, signal) => {
             if (code !== 0) {
                 reject(new Error(`${command}が失敗しました: ${signal ?? code}`));

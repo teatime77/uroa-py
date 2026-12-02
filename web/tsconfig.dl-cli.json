@@ -7,6 +7,10 @@
         "scripts/dl-cli.ts",
         "scripts/dl-case.ts",
         "scripts/dl-cpp.ts",
-        "scripts/dl-vm.ts"
+        "scripts/dl-vm.ts",
+        "scripts/dl-msvc.ts",
+        "scripts/dl-wsl.ts",
+        "scripts/mnist.ts",
+        "scripts/mnist-data.ts"
     ]
 }

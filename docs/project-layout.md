@@ -11,6 +11,7 @@ Colabの追加実装は[Colab対応の作業計画](../platforms/colab/implement
 | 数値カーネルが所有する共通CPU配列 | runtime/tensor/ |
 | Tensor IR・数式解析・自動微分・簡約・導出表示・VM接続 | web/diagram/ts/python/tensor/ |
 | ディープラーニングのPC用CLI・実行例 | web/scripts/dl-cli.ts・samples/deep-learning/ |
+| MNIST読込み・学習・テスト推論の接続 | web/scripts/mnist*.ts・platforms/pc/src/mnist.cpp・samples/deep-learning/mnist/ |
 | 共通C++ Protocol・wire型・codec | runtime/protocol/ |
 | ブラウザーC++ホスト・Wasmビルド | platforms/browser/ |
 | PC用ディープラーニングVMホスト | platforms/pc/include/・platforms/pc/src/ |
@@ -34,7 +35,7 @@ VMとProtocolはC++標準ヘッダーだけを使う既存のライブラリー�
 
 通常の生成・照合はこのリポジトリー内を対象とする。旧--esp32-dir指定は不要であり、RPC生成器は--checkだけを受け取る。Python生成器は既存の個別出力先指定と--json-onlyを保持する。詳細は各生成器のコメントを参照する。
 
-ディープラーニングCLIの操作は[専用案内](../samples/deep-learning/README.md)を参照する。`analyze`でIR・LaTeX・導出HTMLを保存できる。`generate/run`は[dl-vm.ts](../web/scripts/dl-vm.ts)からPCホストと共有VM・CPUカーネルへ接続する。学習データ設定・数値結果出力は後続作業。C++ビルド・実行は未確認。
+ディープラーニングCLIの操作は[専用案内](../samples/deep-learning/README.md)を参照する。`analyze`でIR・LaTeX・導出HTMLを保存できる。`generate/run`は[dl-vm.ts](../web/scripts/dl-vm.ts)からPCホストと共有VM・CPUカーネルへ接続する。MNISTのデータ入力・学習・結果保存は`mnist`、WSL実行は`mnist --wsl`を使う。WSLでのC++ビルドと少量の実データによる学習・推論は確認済み。全件評価とWindowsネイティブ実行は未確認。
 
 ```powershell
 # リポジトリーのルートで生成物の読取り照合

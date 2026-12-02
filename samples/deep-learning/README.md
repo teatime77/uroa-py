@@ -1,5 +1,7 @@
 # ディープラーニングのコマンドライン入口
 
+MNISTの学習とテスト推論は[MNIST専用案内](mnist/README.md)を参照する。`mnist`でWindowsネイティブ、`mnist --wsl`でWSLのC++実行経路を使える。以下は1バッチの数式解析・生成の案内。
+
 Pythonの層定義と[実行条件](fc/case.json)をCLIへ渡す。初期例は[全結合層](fc/fully-connected.py)1個、2件のバッチ、二乗誤差で、生成したCPUカーネルをPython VMから呼ぶ。重み更新・学習ループは含めない。
 
 順伝播式の解析、バッチ化、平均損失、自動微分、式の簡約、導出表示と、VM用コード生成・実行への接続を実装している。`analyze`で数式を確認し、`generate`でVM用コードを保存する。`run`はC++ビルドとVM実行まで行う。学習データの設定と数値結果の出力は後続作業で、現在はVMが初期値0の配列を確保する。C++ビルドと数値実行は未確認。
@@ -36,7 +38,7 @@ node .\web\tmp\dl-cli.mjs run .\samples\deep-learning\fc\case.json
 
 `--out directory`で出力先、`--cxx executable`でC++コンパイラーの実行ファイルを指定できる。既定の出力先は`web/tmp/dl/fc`で、Git除外。`case.json`内のPythonファイルはJSONからの相対パス、CLIの引数に指定するパスは現在のディレクトリーから解決する。空白を含むパスはPowerShellの引用符で囲む。
 
-`run`は、Windowsでは既定でMSVCの`cl.exe`を使う。Visual StudioのC++開発ツールが使える「Developer PowerShell for VS」で、同じコマンドを実行する。`cl.exe`・リンカー・Windows SDKの環境はそのPowerShellから引き継ぐ。Windows版g++を使用する場合は`--cxx 'C:\path\to\g++.exe'`を指定する。コンパイラーと生成した`program.exe`はWindows上で直接起動し、WSLは起動しない。
+`run`は、Windowsでは既定でMSVCの`cl.exe`を使う。Visual Studio Installerで「C++によるデスクトップ開発」（MSVCとWindows SDK）を導入する。通常のPowerShellでは[dl-msvc.ts](../../web/scripts/dl-msvc.ts)が登録済みの開発環境を自動取得し、Developer PowerShell for VSでは親の環境を引き継ぐ。Windows版g++を使用する場合は`--cxx 'C:\path\to\g++.exe'`を指定する。コンパイラーと生成した`program.exe`はWindows上で直接起動し、WSLは起動しない。
 
 `analyze`は次のファイルを保存する。本文はコンソールへ出さず、進行状況と保存先だけを表示する。入力データを使った数値計算は行わない。
 

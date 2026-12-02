@@ -382,13 +382,17 @@ CPU実行版を残しておくと、CUDAやWebGPUで生成したコードの正�
 
 現在は、活性化関数つき全結合層のPython順伝播式から、バッチ化・平均二乗誤差・逆伝播IRを作り、簡約と導出表示まで実装している。解析は[tensor-source.ts](../web/diagram/ts/python/tensor/tensor-source.ts)、変換と微分は[tensor-autodiff.ts](../web/diagram/ts/python/tensor/tensor-autodiff.ts)、公開入口は[tensor-compiler.ts](../web/diagram/ts/python/tensor/tensor-compiler.ts)を参照する。`analyzeLayerBatch`は外部出力勾配から、`analyzeTrainingBatch`は平均損失から逆伝播を作る。層固有の逆伝播式は手書きしない。
 
-[CLIのanalyze](../samples/deep-learning/README.md)で簡約前後のIR、LaTeX、導出HTMLを確認できる。簡約は[tensor-simplify.ts](../web/diagram/ts/python/tensor/tensor-simplify.ts)、数式整形は[tensor-latex.ts](../web/diagram/ts/python/tensor/tensor-latex.ts)が担当する。VM用C++生成とCPU実行への接続も実装したが、C++ビルド・カーネルの数値実行・数値微分との比較はまだ行っていない。
+[CLIのanalyze](../samples/deep-learning/README.md)で簡約前後のIR、LaTeX、導出HTMLを確認できる。簡約は[tensor-simplify.ts](../web/diagram/ts/python/tensor/tensor-simplify.ts)、数式整形は[tensor-latex.ts](../web/diagram/ts/python/tensor/tensor-latex.ts)が担当する。VM用C++生成とCPU実行への接続も実装し、後述のMNISTでWSLのC++ビルド・学習・推論まで確認した。数値微分との比較はまだ行っていない。
 
 Python VMへの接続は[tensor-vm.ts](../web/diagram/ts/python/tensor/tensor-vm.ts)、[tensor-vm-cpp.ts](../web/diagram/ts/python/tensor/tensor-vm-cpp.ts)、[tensor_vm.cpp](../runtime/tensor/src/tensor_vm.cpp)に実装した。固定配列の対応、Python制御コードへの変換、VM接続用C++生成、version 8のネイティブ検証・開始、CPUカーネルの同期呼出しを扱う。通常のネイティブ入口はversion 7のままで、登録したCPU集合を使う場合だけstartTensorを使う。既存のブラウザー用KernelApiも維持している。
 
-既存の全結合層サンプルについて、VM用Python・C++ソース・バイトコードの生成、型解析、集合ハッシュの対応まで確認した。C++ビルドとVMでの数値実行は未確認。Colabへの組込みと、VMを使わない単独C++生成は別の作業である。
+既存の全結合層サンプルについて、VM用Python・C++ソース・バイトコードの生成、型解析、集合ハッシュの対応を確認した。MNIST用に入力784・出力10とした実行確認は後述する。Colabへの組込みと、VMを使わない単独C++生成は別の作業である。
 
 PCのVM実行経路は[dl-vm.ts](../web/scripts/dl-vm.ts)、C++ホストは[tensor_program.cpp](../platforms/pc/src/tensor_program.cpp)に実装した。既存CLIのgenerate/runからコード生成・保存、Windows用ビルド、VM実行へ接続した。学習データの設定と数値結果の取得・出力は後続作業とし、現在は初期値0の配列で呼出しを行う。APIの詳細と未対応範囲はソースコメントを参照する。
+
+MNISTのデータ入力・SGD学習・テスト推論は、別の`mnist`コマンドとして接続した。[実行手順](../samples/deep-learning/mnist/README.md)、[読込みと分割](../web/scripts/mnist-data.ts)、[CLIと生成](../web/scripts/mnist.ts)、[PCホスト](../platforms/pc/src/mnist.cpp)を参照する。既存の全結合層の順伝播式から生成したカーネルを使う。WSLのg++によるビルド、学習1,001件・テスト101件・1 epochの学習と推論、結果JSONの保存と内容の一致を確認した。全件での学習・評価とWindowsネイティブ実行は未確認。
+
+`mnist --wsl`でWindowsのNode.js・データ保存先を共用し、C++ビルド・学習・推論を既定のWSL内で行う経路を追加した。パス変換と実行の契約は[dl-wsl.ts](../web/scripts/dl-wsl.ts)と[dl-vm.ts](../web/scripts/dl-vm.ts)を参照する。
 
 ## 13. 数式処理・可視化を独立した機能にする
 

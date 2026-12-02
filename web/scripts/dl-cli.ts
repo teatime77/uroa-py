@@ -13,6 +13,7 @@ import { IndexVariable, TensorVariable } from "../diagram/ts/python/tensor/tenso
 import { TensorDerivationRecorder, TensorDerivationRenderer } from "../diagram/ts/python/tensor/tensor-derivation";
 import { readDeepLearningCase } from "./dl-case";
 import { DeepLearningVmRunner } from "./dl-vm";
+import { runMnistCommand } from "./mnist";
 
 /**
  * @brief scripts/のTSとtmp/の配布mjsが共にweb直下の子ディレクトリーにある配置を使う。
@@ -110,11 +111,16 @@ function analysisJson(analysis: TensorCompilation): string {
  * @param args 実行ファイル名とスクリプト名を除いたCLI引数。
  */
 async function main(args: string[]): Promise<void> {
+    if (args[0] === "mnist") {
+        await runMnistCommand(project, args.slice(1));
+        return;
+    }
     if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
         console.log("使い方: dl-cli.mjs analyze|generate|run case.json [--out directory] [--cxx executable]");
         console.log("analyzeは数式と導出を保存します。generateはVM用Python・C++・バイトコードを保存し、runはビルド・実行まで行います。");
         console.log("学習データの設定と数値結果の出力は未接続です。runは初期値0の配列で実行します。");
-        console.log("C++実行時の既定コンパイラー: Windowsはcl.exe（Developer PowerShell for VS）、他のOSはg++。");
+        console.log("C++実行時の既定コンパイラー: Windowsはcl.exe（導入済みMSVC環境を自動検出）、他のOSはg++。");
+        console.log("MNIST: dl-cli.mjs mnist [--wsl] [--data directory] [--epochs 5] [--batch 8] [--rate 0.5] [--generate-only]");
         return;
     }
     const options = readOptions(args);
