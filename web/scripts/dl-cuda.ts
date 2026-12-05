@@ -195,7 +195,7 @@ export class WslCudaRunner {
         sources.push(...["platforms/pc/src/tensor_cuda.cu", "platforms/pc/src/mnist_cuda.cu",
             "platforms/pc/src/mnist.cpp", "runtime/tensor/src/tensor_vm.cpp", "runtime/vm/src/bytecode_vm.cpp",
             "runtime/vm/src/bytecode_format.cpp", "runtime/vm/src/bytecode_validation.cpp",
-            "runtime/vm/src/bytecode_heap.cpp", "runtime/vm/src/numpy_native.cpp", "runtime/vm/src/formal_values.cpp",
+            "runtime/vm/src/bytecode_heap.cpp", "runtime/vm/src/numpy_native.cpp",
             "runtime/protocol/src/uroa_wire.generated.cpp"].map(item => posix.join(root, item)));
         const args = ["--cd", directory, "--exec", nvcc, "-std=c++17", "-arch=native", "-ccbin", project.options.compiler,
             "-O0", "-g", "-G", "--fmad=false", "-Wno-deprecated-gpu-targets",

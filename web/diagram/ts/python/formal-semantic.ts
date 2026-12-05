@@ -29,8 +29,10 @@ export type FormalType =
         declaration: ClassDefinition;
     }
     | {
-        /** 一つの要素型または参照先型を持つ組込み型。 */
-        kind: "list" | "option" | "borrow" | "mutBorrow" | "weakRef" | "objectId";
+        /**
+         * 一つの要素型または参照先型を持つ組込み型。storeは1-Dの宣言のみで、注釈解決は未接続。
+         */
+        kind: "list" | "option" | "borrow" | "mutBorrow" | "weakRef" | "objectId" | "store";
         /** 解決済みの要素型または参照先型。 */
         target: FormalType;
     };

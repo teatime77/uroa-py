@@ -30,7 +30,9 @@ export interface FormalIntegerRange {
 /** 所有値の暗黙コピーを許さず、借用と診断回復用の型も区別する。 */
 export type FormalValueMode = "copy" | "owned" | "borrowed" | "invalid";
 
-/** 元宣言を同一性として持つ変数。VMのスロット番号は後の生成段階で決定する。 */
+/**
+ * 元宣言を同一性として持つ変数。Rust側の格納先は後の生成段階で決定する。
+ */
 export interface FormalVariable {
     /** ソースに書かれた名前。 */
     name: string;
@@ -226,7 +228,7 @@ export type FormalMemoryOperation = {
 );
 
 /**
- * ASTの制御構造と一組で使う操作表。汎用の別VMは作らない。
+ * ASTの制御構造と一組で使い、Rust生成へ所有権と終了順序を渡す操作表。
  * allocate/clone/置換等は失敗前に入力の所有権を消さず、途中の一時値もcleanupで破棄する。
  */
 export interface FormalMemoryPlan {
@@ -239,7 +241,7 @@ export interface FormalMemoryPlan {
 }
 
 /**
- * 1-Bの型・所有権・初期化検査の結果。1-Cの借用検査、1-Dのストア、VM接続は未完了。
+ * 1-Bの型・所有権・初期化検査の結果。1-Cの借用検査、1-Dのストア、Rust生成はこの段階に含めない。
  * diagnosticsが空でも現在のgenerateBytecodeへ渡せず、formalの実行許可にはしない。
  */
 export interface FormalOwnershipAnalysis {

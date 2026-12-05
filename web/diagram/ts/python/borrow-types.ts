@@ -1,8 +1,11 @@
-/** Formalの1-Cの解析結果・借用・寿命・操作表。borrow.tsと共通VMのformal_borrows.hを結ぶ型の契約。 */
+/**
+ * Formalの1-Cの解析結果・借用・寿命・操作表。borrow.tsとRust生成で使う型の契約。
+ */
 import type { AbstractSyntaxNode, App, BlockStatement, Fn, RefVar, Term, Variable, FormalBorrowWithStatement } from "./syntax.js";
 import type { PythonDiagnostic } from "./semantic.js";
 import type { FormalType } from "./formal-semantic.js";
 import type { FormalBodyAnalysis, FormalFlowState, FormalMemoryOperation, FormalOwnershipAnalysis, FormalPlace, FormalVariable } from "./formal-types.js";
+import type { FormalStoreResolveStatement } from "./formal-stage-1d.js";
 
 
 /** 同時に複数持てる読取り借用と、一つだけ持てる排他的な可変借用。 */
@@ -18,8 +21,10 @@ export interface FormalBorrowScope {
     id: number;
     /** 対応する寿命の種類。 */
     kind: "call" | "function" | "block";
-    /** 呼出し、関数、または借用with。 */
-    node: App | Fn | FormalBorrowWithStatement;
+    /**
+     * 呼出し、関数、借用with、または1-Dの解決with（宣言のみ）。
+     */
+    node: App | Fn | FormalBorrowWithStatement | FormalStoreResolveStatement;
     /** この寿命を包含する範囲。 */
     parent: FormalBorrowScope | undefined;
 }
@@ -148,7 +153,7 @@ export interface FormalBorrowPlan {
 
 
 /**
- * 1-Cまでの検査結果。1-Dのストア、1-Eの例外・一般のwith、VM/Rust生成への接続は含めない。
+ * 1-Cまでの検査結果。1-Dのストア、1-Eの例外・一般のwith、Rust生成への接続は含めない。
  * diagnosticsが空でも実行許可・自動証明済みの印にはしない。
  */
 export interface FormalBorrowAnalysis {
