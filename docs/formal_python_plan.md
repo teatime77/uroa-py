@@ -329,6 +329,8 @@ Rustの構文へ置換する前に、次の観測可能な動作を固定する�
 
 出力を生成しないTypeScript型チェック（Web本体・DL CLI）は成功した。C++を含むビルド、実行・ブラウザー・通信・実機確認、新規の模擬テストは未実施。1-C以降の借用・ストア・例外構文の検査、およびFormal用コード生成・命令への接続は未実装であり、1-Bの結果は実行可能なプログラムではない。
 
+1-Cは[構文・解析・借用検査の宣言](../web/diagram/ts/python/formal-stage-1c.d.ts)と[共通VMの借用ビューの宣言](../runtime/vm/include/formal_borrows.h)を追加した段階である。実装・既存の実行入口への接続・ビルドは行っていない。具体的な契約は対応する宣言のコメントを正本とする。
+
 1-Bからメモリ操作の中間表現と成功・失敗の契約を導入し、1-C〜1-Eで借用・弱参照・全脱出経路への対応を揃える。検査未完成の中間成果物はFormal用の正式実行入口として公開しない。
 
 通常VMの既存GCは維持する。Formal用の比較実行では、所有スコープの終了時に論理的なdropとWeakRefの失効を行う。根を外してGCを待つだけでは、削除直後のWeakRefを解決できる誤りを防げない。既存ヒープを内部格納に利用する場合も、生存判定と資源解放をGCの回収時刻へ依存させない。
@@ -369,11 +371,13 @@ DBスキーマやRPC公開指定の記法は、この段階の別計画で決め
 | [semantic.ts](../web/diagram/ts/python/semantic.ts) | 型・関数署名・クラス解決、Formal用APIの選択。`annotationType()`、`assignment()`、`call()`、`statement()`、`resolvePython()`等が接点。 |
 | [formal-language.ts](../web/diagram/ts/python/formal-language.ts)、[formal-semantic.ts](../web/diagram/ts/python/formal-semantic.ts) | 1-Aの公開入口と宣言・署名解析。構文・型注釈だけを解析し、コード生成可能な結果とは区別する。 |
 | [formal-stage-1b.ts](../web/diagram/ts/python/formal-stage-1b.ts)、[formal-body.ts](../web/diagram/ts/python/formal-body.ts) | 1-Bの公開入口と本体の型・変数・組込み操作の解決。 |
+| [formal-stage-1c.d.ts](../web/diagram/ts/python/formal-stage-1c.d.ts) | 1-Cの借用with、借用・再借用・ガード寿命、統合した所有権検査と終了操作の宣言。実装・実行入口は未提供。 |
 | [ownership.ts](../web/diagram/ts/python/ownership.ts) | 1-Bの所有・初期化・移動・dropと分岐・反復の検査。借用・ガード寿命の検査は1-Cで追加する。VMのスロット配置へ依存しない。 |
 | [formal-types.ts](../web/diagram/ts/python/formal-types.ts) | 型付き解析結果と少数のメモリ操作、所有先、成功・失敗時の解放契約。memory-ir.tsの配置案をここへまとめ、後続段階で借用範囲・ガード・effectsを加える。 |
 | [bytecode.ts](../web/diagram/ts/python/bytecode.ts) | VMで実行する追加型・演算・制御構文と、move／clone／drop・借用終了・弱参照操作を生成。通常の`generateBytecode()`等の意味を保つ。 |
 | [bytecode_vm.h](../runtime/vm/include/bytecode_vm.h)、[bytecode_vm.cpp](../runtime/vm/src/bytecode_vm.cpp) | 追加値・ストア・WeakRef・drop・エラー捕捉・with脱出。`Value`、`Frame`、`call()`／`ret()`等への影響を確認。Formal用の論理的な生存判定をGCから分離。 |
 | [formal_values.h](../runtime/vm/include/formal_values.h)、[formal_values.cpp](../runtime/vm/src/formal_values.cpp) | 1-Bの共通VMの値・検査付き数値演算・所有コンテナ操作と解放。既存GC本体および既存バイトコード形式とは区別する。 |
+| [formal_borrows.h](../runtime/vm/include/formal_borrows.h) | 1-Cの共通VMの非所有ビューと同期アクセスの宣言。既存の値操作を再利用し、別のVM・GCは作らない。 |
 | [bytecode_heap.h](../runtime/vm/include/bytecode_heap.h)、[bytecode_heap.cpp](../runtime/vm/src/bytecode_heap.cpp) | 必要な追加コンテナの保持・探索。通常VMのGCを保持する。WeakRefを所有辺やGCの根としてたどらない。Rust側のアロケータへ転用しない。 |
 | [bytecode_format.h](../runtime/vm/include/bytecode_format.h)、[bytecode_validation.cpp](../runtime/vm/src/bytecode_validation.cpp)、[debug-info.ts](../web/diagram/ts/python/debug-info.ts) | 値・命令・形式を変える場合の形式検証、版、配置、診断への追従。関連する各ホストも確認する。 |
 | `web/diagram/ts/python/formal-api.ts`（新規案） | Borrow／MutBorrow、list／bytes、WeakRef／ObjectID、型付きストアとガードの宣言。各APIの所有・借用・失敗・effectsを記述。既存の機器API定義とは役割を分ける。 |
