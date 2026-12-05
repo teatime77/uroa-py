@@ -101,6 +101,7 @@ function constantInteger(term: Term): number | undefined {
  * @param report 診断を元の位置へ記録する処理。
  * @param external 本体を検査・生成せずに使用する、生成器由来の外部署名。
  * @return カーネルとヘルパーの型・呼出し情報。
+ *
  */
 export function analyzePythonKernels(
     module: Module,
@@ -125,7 +126,12 @@ export function analyzePythonKernels(
         return "error";
     };
 
-    /** 明示型を読む。欠落と未対応名を元の注釈または宣言位置で診断する。 */
+    /**
+     * @brief 明示型を読む。欠落と未対応名を元の注釈または宣言位置で診断する。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param value カーネルの引数または戻り値に付けた注釈。省略時はundefined。
+     * @return 解決したカーネル型。未指定・不正な注釈では診断を記録してerrorを返す。
+     */
     const annotation = (node: AbstractSyntaxNode, value: TypeExpression | undefined): PythonKernelType => {
         if (value === undefined) {
             return fail(node, "カーネルとスカラーヘルパーは引数・戻り値の型注釈が必要です");

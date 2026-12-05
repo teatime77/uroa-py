@@ -1561,7 +1561,11 @@ class PythonResolver {
             : this.fail(app.fnc, `この名前は呼び出せません: ${app.fncName}`);
     }
 
-    /** スカラー注釈を固定型へ変換する。RPC解析ではstrも許す。配列モードはkernel.tsだけで扱う。 */
+    /**
+     * @brief スカラー注釈を固定型へ変換する。RPC解析ではstrも許す。配列モードはkernel.tsだけで扱う。
+     * @param annotation 元位置を持つ型注釈。
+     * @return 通常実行またはRPCの規則で解決したスカラー型。不正な注釈では診断回復用のerror型。
+     */
     private annotationType(annotation: TypeExpression): PythonType {
         if (annotation.typeArguments.length !== 0) {
             return this.fail(annotation, "通常VMの型注釈は型引数のない単純名にしてください");
@@ -2282,7 +2286,7 @@ class PythonResolver {
 }
 
 /**
- * 検証済みAPIを使い、構文解析済みのモジュールを同期的に意味解析する。
+ * @brief 検証済みAPIを使い、構文解析済みのモジュールを同期的に意味解析する。
  * ソースの意味エラーは例外を投げずdiagnosticsへ蓄積し、部分的な解析結果も返す。
  * bytecode.tsは両生成入口で診断を検査し、1件以上なら生成前に拒否する。
  * python-block.tsとble-wifi/device-connection.tsはこの境界を通して送信を止める。
@@ -2290,8 +2294,9 @@ class PythonResolver {
  * @param module 元の構文木。解析では書き換えない。
  * @param api readDeviceApiまたはloadDeviceApiで検証済みのAPI定義。
  * @param options 実行先とRPC公開定義。ブラウザでは機器クラス・機器関数を名前解決に登録しない。
- * @returns 名前の束縛・型・呼出し先・公開フィールドと意味診断。
+ * @return 名前の束縛・型・呼出し先・公開フィールドと意味診断。
  * @throws {Error} formalの木の場合。1-Aの宣言解析はresolveFormalDeclarationsを使用する。
+ *
  */
 export function resolvePython(module: Module, api: DeviceApi, options: PythonAnalysisOptions = {}): PythonAnalysis {
     if (module.profile !== "standard") {
@@ -2304,13 +2309,14 @@ export function resolvePython(module: Module, api: DeviceApi, options: PythonAna
 }
 
 /**
- * 機器APIを毎回読み直し、resolvePythonで名前解決・型推論を行う非同期の入口。
+ * @brief 機器APIを毎回読み直し、resolvePythonで名前解決・型推論を行う非同期の入口。
  * parsePythonは同期の構文解析APIとして維持し、その構文エラーの例外も変更しない。
  * @param module 構文解析済みのモジュール。
  * @param signal API読込みと意味解析直前の取消確認に使うシグナル。
  * @param options 実行先とRPC公開定義。省略時は従来のESP32単独解析。
- * @returns 意味解析結果。ソースの意味エラーではrejectせずdiagnosticsへ蓄積する。
+ * @return 意味解析結果。ソースの意味エラーではrejectせずdiagnosticsへ蓄積する。
  * @throws formalの木、API読込み・JSONやAPIの形式不正・取消の例外を呼出し元へ伝播する。
+ *
  */
 export async function analyzePython(module: Module, signal?: AbortSignal, options: PythonAnalysisOptions = {}): Promise<PythonAnalysis> {
     if (module.profile !== "standard") {

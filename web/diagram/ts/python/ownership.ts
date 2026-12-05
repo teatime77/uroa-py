@@ -16,17 +16,30 @@ import type {
 /** 更新可能な解析中のフロー。結果に渡す際は各状態をコピーする。 */
 type Flow = Map<FormalVariable | FormalTemporary, FormalValueState>;
 
-/** CopyなOptionもVMでは独立した本体を持つため解放する。Rust生成時は不要なdropを省ける。 */
+/**
+ * @brief CopyなOptionもVMでは独立した本体を持つため解放する。Rust生成時は不要なdropを省ける。
+ * @param type 検査・分類する型。
+ * @return 所有型、またはVMで独立した本体を持つOptionならtrue。
+ */
 function needsDrop(type: FormalType): boolean {
     return getFormalValueMode(type) === "owned" || type.kind === "option";
 }
 
-/** 集合や状態を分岐間で共有して書き換えない。 */
+/**
+ * @brief 集合や状態を分岐間で共有して書き換えない。
+ * @param state 対象経路の所有・初期化・Optionの状態。
+ * @return 分岐から独立して更新できる所有・初期化状態。
+ */
 function copyFlow(state: FormalFlowState): Flow {
     return new Map([...state].map(([root, value]) => [root, { ...value, initializedFields: new Set(value.initializedFields) }]));
 }
 
-/** 同じ有限の抽象状態に収束したか比較する。数値そのものをループ解析の状態にしない。 */
+/**
+ * @brief 同じ有限の抽象状態に収束したか比較する。数値そのものをループ解析の状態にしない。
+ * @param left 比較する左のフロー状態。
+ * @param right 比較する右のフロー状態。
+ * @return 使用可能性・初期化済みフィールド・Optionの事実が全て一致すればtrue。
+ */
 function sameFlow(left: FormalFlowState, right: FormalFlowState): boolean {
     if (left.size !== right.size) {
         return false;
@@ -72,36 +85,65 @@ export class FormalOwnershipChecker {
     /** 本体解析の一時値と重ならない追加スロット番号。 */
     private nextTemporaryId: number;
 
-    /** 本体解析の診断を引き継ぐ。 */
+    /**
+     * @brief 本体解析の診断を引き継ぐ。
+     * @param body 前段の型・名前・格納先の解析結果。診断も引き継ぐ。
+     */
     constructor(private readonly body: FormalBodyAnalysis) {
         this.diagnostics = [...body.diagnostics];
         this.nextTemporaryId = body.temporaries.size;
     }
 
-    /** 1-Cは所有状態のコピーと同時に借用状態もコピーする。 */
+    /**
+     * @brief 1-Cは所有状態のコピーと同時に借用状態もコピーする。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     * @return 分岐から独立して更新できる所有・初期化状態。
+     */
     protected copyFlow(state: FormalFlowState): Flow {
         return copyFlow(state);
     }
 
-    /** 反復の収束判定。1-Cでは借用の状態も含める。 */
+    /**
+     * @brief 反復の収束判定。1-Cでは借用の状態も含める。
+     * @param left 比較する左のフロー状態。
+     * @param right 比較する右のフロー状態。
+     * @return 所有状態の使用可能性・初期化・Optionの事実が一致すればtrue。
+     */
     protected flowsEqual(left: FormalFlowState, right: FormalFlowState): boolean {
         return sameFlow(left, right);
     }
 
-    /** 1-Cの借用仮引数を関数の入口で有効にする。1-Bには追加状態がない。 */
+    /**
+     * @brief 1-Cの借用仮引数を関数の入口で有効にする。1-Bには追加状態がない。
+     * @param _scope 借用仮引数を有効にする関数またはモジュール。
+     * @param _state 入口の所有・初期化状態。1-Bの既定実装は変更しない。
+     */
     protected enterScope(_scope: Fn | Module, _state: Flow): void {
     }
 
-    /** 内側のwithを抜けるbreak/continueの借用終了を1-Cで記録する。 */
+    /**
+     * @brief 内側のwithを抜けるbreak/continueの借用終了を1-Cで記録する。
+     * @param _node ループから脱出するbreakまたはcontinueの文。
+     * @param _state 脱出時の所有・初期化状態。1-Bの既定実装は変更しない。
+     */
     protected jump(_node: Statement, _state: Flow): void {
     }
 
-    /** 1-Cのwithが借りている一時所有者は、その借用終了まで保持する。 */
+    /**
+     * @brief 1-Cのwithが借りている一時所有者は、その借用終了まで保持する。
+     * @param _root 1-Cで保持の要否を調べる一時値の根。
+     * @param _state 対象経路の所有・初期化状態。
+     * @return 1-Bの既定実装はfalse。1-Cでは借用中の根ならtrue。
+     */
     protected keepTemporary(_root: FormalVariable | FormalTemporary, _state: FormalFlowState): boolean {
         return false;
     }
 
-    /** 短絡評価の合流を元の状態へ反映する。1-Cでは借用集合も同時に移す。 */
+    /**
+     * @brief 短絡評価の合流を元の状態へ反映する。1-Cでは借用集合も同時に移す。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     * @param merged 到達経路を合流した状態。
+     */
     protected overwriteFlow(state: Flow, merged: FormalFlowState): void {
         state.clear();
         for (const [root, value] of merged) {
@@ -109,19 +151,34 @@ export class FormalOwnershipChecker {
         }
     }
 
-    /** 1-Cはコンテナを評価した後、添字の評価中にその配置を保つ。 */
+    /**
+     * @brief 1-Cはコンテナを評価した後、添字の評価中にその配置を保つ。
+     * @param _node コンテナを評価し終えた添字アクセス。
+     * @param _state 添字を評価する直前の所有・初期化状態。
+     */
     protected beforeIndex(_node: App, _state: Flow): void {
     }
 
-    /** 添字の評価を終え、格納先を読む前に短い借用を終了する。 */
+    /**
+     * @brief 添字の評価を終え、格納先を読む前に短い借用を終了する。
+     * @param _node 添字を評価し終えたアクセス。
+     * @param _state 要素を読む前の所有・初期化状態。
+     */
     protected afterIndex(_node: App, _state: Flow): void {
     }
 
-    /** 複合代入でRHSの評価中だけ保持した格納先の借用を終了する。 */
+    /**
+     * @brief 複合代入でRHSの評価中だけ保持した格納先の借用を終了する。
+     * @param _node RHSを評価し終えた代入。
+     * @param _state 格納前の所有・初期化状態。
+     */
     protected beforeStore(_node: App, _state: Flow): void {
     }
 
-    /** 所有権・初期化を検査する。診断なしでも借用検査・実行接続は未完了。 */
+    /**
+     * @brief 所有権・初期化を検査する。診断なしでも借用検査・実行接続は未完了。
+     * @return 所有権・初期化の診断、経路の状態とメモリ操作表を持つ解析結果。
+     */
     analyze(): FormalOwnershipAnalysis {
         if (this.diagnostics.length === 0) {
             const declarations = this.body.declarations;
@@ -146,21 +203,34 @@ export class FormalOwnershipChecker {
             diagnostics: this.diagnostics };
     }
 
-    /** 同じ反復で同じ問題を何度も報告しない。 */
+    /**
+     * @brief 同じ反復で同じ問題を何度も報告しない。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param message 元位置とともに記録する診断メッセージ。
+     */
     protected fail(node: AbstractSyntaxNode, message: string): void {
         if (!this.diagnostics.some(diagnostic => diagnostic.node === node && diagnostic.message === message)) {
             this.diagnostics.push({ node, charPos: node.charPos, message });
         }
     }
 
-    /** 初期化済みの型の状態。構築中のselfだけは空のフィールド集合から開始する。 */
+    /**
+     * @brief 初期化済みの型の状態。構築中のselfだけは空のフィールド集合から開始する。
+     * @param type 検査・分類する型。
+     * @param constructing trueなら構築中のselfとして初期化済みフィールドを空にする。
+     * @return 利用可能な値の状態。構築中のself以外のクラスは全フィールドを初期化済みとする。
+     */
     protected available(type: FormalType, constructing = false): FormalValueState {
         const target = type.kind === "borrow" || type.kind === "mutBorrow" ? type.target : type;
         return { availability: "available", option: "unknown", initializedFields: new Set(!constructing && target.kind === "class"
             ? this.body.declarations.classes.get(target.declaration.name)?.fields.keys() ?? [] : []) };
     }
 
-    /** 引数は利用可能、局所変数は未初期化として開始する。 */
+    /**
+     * @brief 引数は利用可能、局所変数は未初期化として開始する。
+     * @param scope 本体の所有権を検査する関数またはモジュール。
+     * @param block ソース順に検査する文列。
+     */
     private checkScope(scope: Fn | Module, block: BlockStatement): void {
         const state: Flow = new Map();
         for (const variable of this.body.variables.get(scope)?.values() ?? []) {
@@ -177,7 +247,11 @@ export class FormalOwnershipChecker {
         }
     }
 
-    /** 元の全ての到達経路で使用可能な値だけを使用可能に保つ。 */
+    /**
+     * @brief 元の全ての到達経路で使用可能な値だけを使用可能に保つ。
+     * @param states 合流する到達経路の状態一覧。
+     * @return 分岐から独立して更新できる所有・初期化状態。
+     */
     protected mergeStates(states: readonly FormalFlowState[]): Flow {
         const result: Flow = new Map();
         const roots = new Set(states.flatMap(state => [...state.keys()]));
@@ -193,7 +267,12 @@ export class FormalOwnershipChecker {
         return result;
     }
 
-    /** 順次処理し、return/break/continue後の到達不能な文を所有操作へ変換しない。 */
+    /**
+     * @brief 順次処理し、return/break/continue後の到達不能な文を所有操作へ変換しない。
+     * @param block ソース順に検査する文列。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     * @return 後続へ進める正常経路の状態。全経路でreturnやループ脱出となる場合はundefined。
+     */
     protected checkBlock(block: BlockStatement, state: Flow): Flow | undefined {
         let current: Flow | undefined = state;
         for (const statement of block.statements) {
@@ -210,7 +289,13 @@ export class FormalOwnershipChecker {
         return current;
     }
 
-    /** 所有する値だけを逆順に破棄する。未初期化・移動済みは条件付きで除外する。 */
+    /**
+     * @brief 所有する値だけを逆順に破棄する。未初期化・移動済みは条件付きで除外する。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     * @param normal trueなら正常終了、falseなら失敗時の解放として扱う。
+     * @return 構築の逆順の条件付きdrop一覧。正常終了では移転先・構築中のselfを除く。
+     */
     protected cleanup(node: AbstractSyntaxNode, state: FormalFlowState, normal = false): readonly FormalMemoryOperation[] {
         const result: FormalMemoryOperation[] = [];
         for (const [root] of [...state].reverse()) {
@@ -226,7 +311,11 @@ export class FormalOwnershipChecker {
         return result;
     }
 
-    /** 完全な式を評価し終えたら、変数へ移していない所有一時値を解放する。 */
+    /**
+     * @brief 完全な式を評価し終えたら、変数へ移していない所有一時値を解放する。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     */
     protected releaseTemporaries(node: AbstractSyntaxNode, state: Flow): void {
         const operations = this.normalCleanup.get(node) ?? [];
         const added: FormalMemoryOperation[] = [];
@@ -243,7 +332,11 @@ export class FormalOwnershipChecker {
         }
     }
 
-    /** 操作の直前の所有者を記録する。操作失敗時の解放はこの状態を基準にする。 */
+    /**
+     * @brief 操作の直前の所有者を記録する。操作失敗時の解放はこの状態を基準にする。
+     * @param operation 元位置と入出力を持つ所有操作。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     */
     protected emit(operation: FormalMemoryOperation, state: FormalFlowState): void {
         if (this.emitEnabled) {
             const operations = this.operations.get(operation.node) ?? [];
@@ -253,7 +346,13 @@ export class FormalOwnershipChecker {
         }
     }
 
-    /** フィールドを使う前に、そのフィールドが構築済みかも検査する。 */
+    /**
+     * @brief フィールドを使う前に、そのフィールドが構築済みかも検査する。
+     * @param place 所有元へ正規化した対象の格納先。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     * @param writing trueなら格納先としてのアクセス、falseなら値の読取りとして検査する。
+     */
     protected read(place: FormalPlace, node: AbstractSyntaxNode, state: FormalFlowState, writing = false): void {
         const value = state.get(place.root);
         if (value?.availability !== "available") {
@@ -289,20 +388,34 @@ export class FormalOwnershipChecker {
         }
     }
 
-    /** 添字を含まない固定フィールド経路だけを識別する。フィールド名にドットは含まれない。 */
+    /**
+     * @brief 添字を含まない固定フィールド経路だけを識別する。フィールド名にドットは含まれない。
+     * @param place 所有元へ正規化した対象の格納先。
+     * @return 固定フィールドをドットで結んだ経路。根は空文字列、添字を含む場合はundefined。
+     */
     private fieldKey(place: FormalPlace): string | undefined {
         return place.path.every(part => part.kind === "field")
             ? place.path.map(part => part.kind === "field" ? part.name : "").join(".") : undefined;
     }
 
-    /** 根または固定フィールドのOptionの検査結果を読む。 */
+    /**
+     * @brief 根または固定フィールドのOptionの検査結果を読む。
+     * @param place 所有元へ正規化した対象の格納先。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     * @return 対象のOptionについて判明しているsome・none・unknownの状態。
+     */
     private optionFact(place: FormalPlace, state: FormalFlowState): "some" | "none" | "unknown" {
         const key = this.fieldKey(place);
         const value = state.get(place.root);
         return key === "" ? value?.option ?? "unknown" : key === undefined ? "unknown" : value?.optionFields?.get(key) ?? "unknown";
     }
 
-    /** 更新した場所以下の検査結果を無効化し、判明している新しいOptionの状態を設定する。 */
+    /**
+     * @brief 更新した場所以下の検査結果を無効化し、判明している新しいOptionの状態を設定する。
+     * @param place 所有元へ正規化した対象の格納先。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     * @param fact 更新後のOptionの状態。省略時はunknownとして既存の検査結果を無効化する。
+     */
     private updateFacts(place: FormalPlace, state: Flow, fact: "some" | "none" | "unknown" = "unknown"): void {
         const value = state.get(place.root);
         if (value === undefined) {
@@ -317,7 +430,13 @@ export class FormalOwnershipChecker {
         state.set(place.root, { ...value, option: key === "" ? fact : value.option, optionFields: fields });
     }
 
-    /** フィールドのアドレス評価では本体全体を外へ渡したことにしない。 */
+    /**
+     * @brief フィールドのアドレス評価では本体全体を外へ渡したことにしない。
+     * @param term 解析・評価する元の式。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     * @param writing trueなら格納先としてのアクセス、falseなら値の読取りとして検査する。
+     * @return 対象式の格納先。値を生成する式など、場所がなければundefined。
+     */
     protected address(term: Term, state: Flow, writing = false): FormalPlace | undefined {
         const place = this.body.places.get(term);
         if (term instanceof App && (term.fncName === "." || term.fncName === indexOpr)) {
@@ -340,13 +459,23 @@ export class FormalOwnershipChecker {
         return place;
     }
 
-    /** 評価した式を所有する一時スロット。 */
+    /**
+     * @brief 評価した式を所有する一時スロット。
+     * @param term 解析・評価する元の式。
+     * @return その式に割り当てた一時スロットを根とする格納先。
+     */
     protected temporary(term: Term): FormalPlace {
         const root = this.body.temporaries.get(term)!;
         return { root, path: [], type: root.type };
     }
 
-    /** 元の親を穴あきにする一般的な部分移動を禁止する。 */
+    /**
+     * @brief 元の親を穴あきにする一般的な部分移動を禁止する。
+     * @param source 移動元の所有スロット。
+     * @param output コピー・移動・格納の結果を受け取る根のスロット。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     */
     private checkMove(source: FormalPlace, output: FormalPlace, node: AbstractSyntaxNode, state: Flow): void {
         this.read(source, node, state);
         if (source.path.length !== 0 || getFormalValueMode(source.type) === "borrowed") {
@@ -362,7 +491,12 @@ export class FormalOwnershipChecker {
         state.set(source.root, { availability: "moved", option: "unknown", initializedFields: new Set() });
     }
 
-    /** 既存の所有値は明示的なmove/cloneなしに新しい所有先へ入れない。 */
+    /**
+     * @brief 既存の所有値は明示的なmove/cloneなしに新しい所有先へ入れない。
+     * @param term 解析・評価する元の式。
+     * @param output コピー・移動・格納の結果を受け取る根のスロット。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     */
     private consume(term: Term, output: FormalPlace, state: Flow): void {
         this.evaluate(term, state);
         const source = this.body.places.get(term);
@@ -388,7 +522,13 @@ export class FormalOwnershipChecker {
         }
     }
 
-    /** 根への格納。ループの初回が未初期化でも、後続反復の古い所有値を条件付きで破棄する。 */
+    /**
+     * @brief 根への格納。ループの初回が未初期化でも、後続反復の古い所有値を条件付きで破棄する。
+     * @param input 格納する値を持つ一時スロット。
+     * @param output コピー・移動・格納の結果を受け取る根のスロット。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     */
     private storeRoot(input: FormalPlace, output: FormalPlace, node: AbstractSyntaxNode, state: Flow): void {
         if (needsDrop(output.type)) {
             this.emit({ node, kind: "drop", input: output, ifAvailable: true }, state);
@@ -400,7 +540,11 @@ export class FormalOwnershipChecker {
         }
     }
 
-    /** 式をソース順に評価し、根を共有しない形で所有効果を記録する。 */
+    /**
+     * @brief 式をソース順に評価し、根を共有しない形で所有効果を記録する。
+     * @param term 解析・評価する元の式。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     */
     protected evaluate(term: Term, state: Flow): void {
         this.before.set(term, this.copyFlow(state));
         const output = this.temporary(term);
@@ -445,7 +589,11 @@ export class FormalOwnershipChecker {
         this.after.set(term, this.copyFlow(state));
     }
 
-    /** 組込みと関数の入力を評価し、所有値の移転・Optionの無効化を扱う。 */
+    /**
+     * @brief 組込みと関数の入力を評価し、所有値の移転・Optionの無効化を扱う。
+     * @param app 解析・評価する演算または呼出しの構文木。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     */
     protected call(app: App, state: Flow): void {
         const call = this.body.calls.get(app)!;
         const output = this.temporary(app);
@@ -583,7 +731,12 @@ export class FormalOwnershipChecker {
         state.set(output.root, this.available(output.type));
     }
 
-    /** Optionのis_some()/is None/notを条件の経路に反映する。 */
+    /**
+     * @brief Optionのis_some()/is None/notを条件の経路に反映する。
+     * @param condition 経路の条件となる式。
+     * @param truth 条件が真の経路ならtrue、偽の経路ならfalse。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     */
     private refine(condition: Term, truth: boolean, state: Flow): void {
         if (!(condition instanceof App)) {
             return;
@@ -614,7 +767,11 @@ export class FormalOwnershipChecker {
         }
     }
 
-    /** 全ての正常終了経路で構築中のselfのフィールドを確認する。 */
+    /**
+     * @brief 全ての正常終了経路で構築中のselfのフィールドを確認する。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     */
     private checkConstructor(node: AbstractSyntaxNode, state: FormalFlowState): void {
         if (this.signature?.kind !== "constructor") {
             return;
@@ -632,7 +789,12 @@ export class FormalOwnershipChecker {
         }
     }
 
-    /** 分岐・反復・脱出を処理する。 */
+    /**
+     * @brief 分岐・反復・脱出を処理する。
+     * @param statement 検査する代入・制御文などの構文木。
+     * @param state 対象経路の所有・初期化・Optionの状態。
+     * @return 後続へ進める正常経路の状態。全経路でreturnやループ脱出となる場合はundefined。
+     */
     protected statement(statement: Statement, state: Flow): Flow | undefined {
         if (statement instanceof TypedDeclarationStatement) {
             if (statement.value !== undefined) {
@@ -769,12 +931,20 @@ export class FormalOwnershipChecker {
     }
 }
 
-/** 本体の型を保持したまま、所有権・初期化検査と所有操作表を加える。 */
+/**
+ * @brief 本体の型を保持したまま、所有権・初期化検査と所有操作表を加える。
+ * @param body 前段の型・名前・格納先の解析結果。診断も引き継ぐ。
+ * @return 所有権・初期化の診断、経路の状態とメモリ操作表を持つ解析結果。
+ */
 export function analyzeFormalOwnership(body: FormalBodyAnalysis): FormalOwnershipAnalysis {
     return new FormalOwnershipChecker(body).analyze();
 }
 
-/** formalのソースから1-A/1-Bを同期で解析する。実行・生成・借用の証明は行わない。 */
+/**
+ * @brief formalのソースから1-A/1-Bを同期で解析する。実行・生成・借用の証明は行わない。
+ * @param source formalとして解析するPythonソース文字列。
+ * @return 所有権・初期化の診断、経路の状態とメモリ操作表を持つ解析結果。
+ */
 export function analyzeFormalStage1B(source: string): FormalOwnershipAnalysis {
     return analyzeFormalOwnership(analyzeFormalBodies(analyzeFormalDeclarations(source)));
 }

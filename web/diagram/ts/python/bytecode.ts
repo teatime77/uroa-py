@@ -288,12 +288,14 @@ class BytecodeGenerator {
     private readonly module: Module;
 
     /**
-     * 意味解析結果とその構文木から、生成用の索引と元ソースの行位置を準備する。
+     * @brief 意味解析結果とその構文木から、生成用の索引と元ソースの行位置を準備する。
      * 意味診断がある結果と、標準入口へ渡された数値カーネルを命令生成前に拒否する。
      * 構文木と意味解析結果は書き換えない。
+     * @param analysis 診断のない意味解析結果。構文木もこの結果から取得する。
+     * @param kernelManifest 専用生成入口が渡す、同じ解析結果の登録情報。
+     * @param remoteDraft RPC専用生成だけに許す。単独実行の入口では必ずfalse。
+     * @throws SyntaxError formalの木、意味診断があるか、数値カーネルを含む場合。
      *
-      * @param analysis 診断のない意味解析結果。構文木もこの結果から取得する。
-      * @throws SyntaxError formalの木、意味診断があるか、数値カーネルを含む場合。
      */
     constructor(/** 同じ構文木に対応する、診断のない意味解析結果。 */ private readonly analysis: PythonAnalysis,
         /** 専用生成入口が渡す、同じ解析結果の登録情報。 */ private readonly kernelManifest?: Pick<NumericKernelManifest, "kernelSetHash" | "kernels">,

@@ -425,13 +425,19 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::Operations
+     * @brief VMを借りて操作する。VMはこのオブジェクトより長く生存する。
+     * @param vm 所有する本体とValueを管理する共通VM。
+     * @param requested ホストが検証した容量・長さ・深さの上限。
      */
     Operations::Operations(BytecodeVM &vm, const Limits &requested) : limits(requested), vm_(vm) {
     }
 
     /**
-     * @copydoc Operations::makeBool
+     * @brief boolを構築する。
+     * @param input 真偽値。
+     * @param result 空の出力スロット。
+     * @param error 失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::makeBool(bool input, Value &result, Error &error) {
         if (!empty(result)) {
@@ -444,7 +450,12 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::makeSigned
+     * @brief 符号付き整数を幅と範囲を検査して構築する。Numberを経由しない値を受け取る。
+     * @param type 対象の整数型。
+     * @param input 構築する整数。
+     * @param result 空の出力スロット。
+     * @param error 型・範囲等の失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::makeSigned(const Type &type, int64_t input, Value &result, Error &error) {
         if (!empty(result)) {
@@ -470,7 +481,12 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::makeUnsigned
+     * @brief uint64の上限まで正確に受け取り、幅と符号の範囲を検査する。
+     * @param type 対象の整数型。
+     * @param input 構築する整数。
+     * @param result 空の出力スロット。
+     * @param error 失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::makeUnsigned(const Type &type, uint64_t input, Value &result, Error &error) {
         if (!empty(result)) {
@@ -496,7 +512,12 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::makeFloat
+     * @brief 指定幅の浮動小数点値を構築し、変換結果のNaN・Infを拒否する。
+     * @param type Float32またはFloat64。
+     * @param input 入力値。
+     * @param result 空の出力スロット。
+     * @param error 失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::makeFloat(const Type &type, double input, Value &result, Error &error) {
         if (type.kind != Kind::Float32 && type.kind != Kind::Float64) {
@@ -520,7 +541,12 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::convert
+     * @brief 数値の明示変換。幅・符号・有限性を検査し、暗黙の危険な変換に使わない。
+     * @param type 変換先の数値型。
+     * @param source 元の数値。変更しない。
+     * @param result 空の出力スロット。
+     * @param error 失敗理由。整数化は小数部を拒否し、float32化は丸めて有限性を検査する。
+     * @return 成功ならtrue。
      */
     bool Operations::convert(const Type &type, const Value &source, Value &result, Error &error) {
         Kind from;
@@ -558,7 +584,13 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::binary
+     * @brief 二項演算を型・範囲・ゼロ除算を検査して行う。文字列の比較も扱う。
+     * @param operation 演算の種類。
+     * @param left 左の値。
+     * @param right 右の値。
+     * @param result 空の出力スロット。
+     * @param error 失敗理由。負数の床除算・剰余はPythonサブセットの規則に従う。
+     * @return 成功ならtrue。
      */
     bool Operations::binary(BinaryOperation operation, const Value &left, const Value &right,
         Value &result, Error &error) {
@@ -820,7 +852,12 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::unary
+     * @brief 単項演算を範囲検査付きで行う。
+     * @param operation 演算の種類。
+     * @param source 入力値。
+     * @param result 空の出力スロット。
+     * @param error 失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::unary(UnaryOperation operation, const Value &source, Value &result, Error &error) {
         Kind type;
@@ -857,7 +894,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::makeNone
+     * @brief Noneまたは空のOptionを構築する。
+     * @param type NoneまたはOption型。
+     * @param result 空の出力スロット。
+     * @param error 失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::makeNone(const Type &type, Value &result, Error &error) {
         if (!empty(result)) {
@@ -881,7 +922,12 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::makeSome
+     * @brief 型の一致する所有値をSomeへ移す。失敗時はsourceの所有権を維持する。
+     * @param type Option型。
+     * @param source 移す値。成功時は使用不可になる。
+     * @param result 空の出力スロット。
+     * @param error 失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::makeSome(const Type &type, Value &source, Value &result, Error &error) {
         if (&source == &result || !empty(result) || type.kind != Kind::Option || !type.element
@@ -910,7 +956,12 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::makeBuffer
+     * @brief ゼロ初期化したbytesまたは空のlistを確保する。
+     * @param type BytesまたはList型。
+     * @param length bytesのバイト数。listの初期長は0だけを許す。
+     * @param result 空の出力スロット。
+     * @param error 容量・サイズ計算・確保等の失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::makeBuffer(const Type &type, size_t length, Value &result, Error &error) {
         if (!empty(result)) {
@@ -930,7 +981,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::makeObject
+     * @brief 固定フィールドを未初期化として持つ、構築中の所有オブジェクトを確保する。
+     * @param type Object型。フィールド配置は検証済みのクラス型表から取得する。
+     * @param result 空の出力スロット。成功後は__init__の処理だけへ渡す。
+     * @param error 型・容量・深さ・確保等の失敗理由。
+     * @return 成功ならtrue。構築途中のselfは外へ公開しない。
      */
     bool Operations::makeObject(const Type &type, Value &result, Error &error) {
         if (!empty(result) || type.kind != Kind::Object || (type.fieldCount != 0 && !type.fields)) {
@@ -945,7 +1000,12 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::initializeField
+     * @brief 構築中の空のフィールドを初期化する。既存フィールドの上書きはreplaceElementを使う。
+     * @param object 構築中の所有オブジェクト。
+     * @param field 初期化する固定フィールド番号。
+     * @param value 型の一致する新しい所有値。成功時にフィールドへ移す。
+     * @param error 型・深さ等の失敗理由。失敗時は全ての入力を維持する。
+     * @return 成功ならtrue。構築失敗時は初期化済みの子だけをdropの対象にする。
      */
     bool Operations::initializeField(Value &object, uint32_t field, Value &value, Error &error) {
         Body *target = body(object, Kind::Object);
@@ -968,7 +1028,12 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::makeText
+     * @brief UTF-8を検証して所有するstrを構築する。不正な入力を置換して受理しない。
+     * @param data 同期呼出し中だけ借りる入力。
+     * @param size 入力バイト数。
+     * @param result 空の出力スロット。
+     * @param error 失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::makeText(const uint8_t *data, size_t size, Value &result, Error &error) {
         size_t count;
@@ -991,7 +1056,12 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::concatText
+     * @brief strを連結し、独立した所有バッファを生成する。
+     * @param left 左のstr。
+     * @param right 右のstr。
+     * @param result 空の出力スロット。
+     * @param error サイズ計算・容量・確保等の失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::concatText(const Value &left, const Value &right, Value &result, Error &error) {
         Body *a = body(left, Kind::String);
@@ -1019,7 +1089,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::convertUtf8
+     * @brief strとUTF-8のbytesを相互変換する。結果のバッファは独立して所有する。
+     * @param source strまたはbytes。
+     * @param result 空の出力スロット。strならbytesへ、bytesならstrへ変換する。
+     * @param error 型・不正UTF-8・容量・確保等の失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::convertUtf8(const Value &source, Value &result, Error &error) {
         Body *value = body(source, Kind::Bytes);
@@ -1042,7 +1116,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::length
+     * @brief lenを求める。strはUnicodeスカラー値数、bytes/listは要素数。
+     * @param source 対象値。
+     * @param count 成功時の長さ。失敗時は変更しない。
+     * @param error 失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::length(const Value &source, size_t &count, Error &error) {
         Kind type;
@@ -1059,7 +1137,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::byteLength
+     * @brief str/bytesのバイト数を求める。文字数とは区別する。
+     * @param source 対象値。
+     * @param count 成功時のバイト数。
+     * @param error 失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::byteLength(const Value &source, size_t &count, Error &error) {
         if (!body(source, Kind::String) && !body(source, Kind::Bytes)) {
@@ -1071,7 +1153,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::copy
+     * @brief コピー可能な値だけをコピーする。所有するクラス・バッファを共有しない。
+     * @param source 入力値。
+     * @param result 空の出力スロット。
+     * @param error 所有型等の失敗理由。識別子のコピーは対象の寿命を延長しない。
+     * @return 成功ならtrue。
      */
     bool Operations::copy(const Value &source, Value &result, Error &error) {
         if (!empty(result) || &source == &result) {
@@ -1090,7 +1176,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::move
+     * @brief 本体を複製せずに所有スロットを移す。失敗時は両スロットを維持する。
+     * @param source 成功時に使用不可にする移動元。
+     * @param result 空の移動先。
+     * @param error 失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::move(Value &source, Value &result, Error &error) {
         if (&source == &result || !empty(result)
@@ -1108,7 +1198,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::clone
+     * @brief 所有部分木を独立して複製する。WeakRef/ObjectIDは識別子としてコピーする。
+     * @param source 変更しない元の値。弱参照の参照先を複製・自動張り替えしない。
+     * @param result 空の出力スロット。失敗時は部分構築した本体も破棄して空のまま。
+     * @param error 型・深さ・容量・確保等の失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::clone(const Value &source, Value &result, Error &error) {
         if (!empty(result) || &source == &result) {
@@ -1150,7 +1244,8 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::drop
+     * @brief 所有部分木を解放し、valueを使用不可にする。GCを待って論理的な生存を延長しない。
+     * @param value 有効な借用がない所有スロット。未初期化スロットを無条件に渡さない。
      */
     void Operations::drop(Value &value) {
         if (value.type == Tag::FormalOwned) {
@@ -1168,7 +1263,12 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::replace
+     * @brief 所有値を置換し、親を未初期化にせず古い値をpreviousへ移す。
+     * @param target 置換先。
+     * @param replacement 成功時に移す新しい値。
+     * @param previous 空のスロット。成功時に古い値を所有する。
+     * @param error 型・深さ等の失敗理由。失敗時は三つとも変更しない。
+     * @return 成功ならtrue。
      */
     bool Operations::replace(Value &target, Value &replacement, Value &previous, Error &error) {
         if (&target == &replacement || &target == &previous || &replacement == &previous || !empty(previous)
@@ -1204,7 +1304,12 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::copyElement
+     * @brief クラスのフィールドまたはlist/bytesの要素をコピーする。所有型の要素は拒否する。
+     * @param source 対象のコンテナ。
+     * @param index フィールド番号または要素添字。負の添字の補正はlist/bytesだけ。
+     * @param result 空の出力スロット。
+     * @param error 型・境界等の失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::copyElement(const Value &source, int64_t index, Value &result, Error &error) {
         if (source.type != Tag::FormalOwned) {
@@ -1228,7 +1333,13 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::replaceElement
+     * @brief フィールドまたは要素の所有値を置換し、古い値を所有して返す。
+     * @param target 更新するコンテナ。
+     * @param index フィールド番号または要素添字。
+     * @param replacement 移す値。失敗時は維持する。
+     * @param previous 古い値を受け取る空のスロット。
+     * @param error 型・境界・深さ等の失敗理由。失敗時はコンテナも変更しない。
+     * @return 成功ならtrue。
      */
     bool Operations::replaceElement(Value &target, int64_t index, Value &replacement, Value &previous, Error &error) {
         if (target.type != Tag::FormalOwned || &target == &replacement || &target == &previous || !empty(previous)) {
@@ -1275,7 +1386,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::append
+     * @brief listへ値を所有して追加する。確保失敗時はlistとvalueを維持する。
+     * @param list 対象のlist。
+     * @param value 移す値。成功時は使用不可。
+     * @param error 型・容量・深さ・確保等の失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::append(Value &list, Value &value, Error &error) {
         Body *container = body(list, Kind::List);
@@ -1323,7 +1438,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::pop
+     * @brief listの末尾から所有値を取り出す。
+     * @param list 対象のlist。
+     * @param result 空の出力スロット。
+     * @param error 空のlist等の失敗理由。失敗時はlistを維持する。
+     * @return 成功ならtrue。
      */
     bool Operations::pop(Value &list, Value &result, Error &error) {
         Body *container = body(list, Kind::List);
@@ -1346,7 +1465,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::isSome
+     * @brief Optionの内容の有無を調べる。所有権を移さない。
+     * @param option 対象のOption。
+     * @param result 成功時の真偽値。
+     * @param error 型等の失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::isSome(const Value &option, bool &result, Error &error) {
         Body *container = body(option, Kind::Option);
@@ -1359,7 +1482,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::takeOption
+     * @brief Option全体を移して返し、元をNoneにする。元がNoneならNoneを返す。
+     * @param option 元のOption。
+     * @param result 空の出力スロット。元と同じOption型。
+     * @param error 失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::takeOption(Value &option, Value &result, Error &error) {
         Body *container = body(option, Kind::Option);
@@ -1387,7 +1514,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::takeSome
+     * @brief Someの内容Tを移して返し、元をNoneにする。未検査の内容の直接読取りに使わない。
+     * @param option Someであることを検査したOption。
+     * @param result 空の出力スロット。結果はT。
+     * @param error None等の失敗理由。失敗時は元を維持する。
+     * @return 成功ならtrue。
      */
     bool Operations::takeSome(Value &option, Value &result, Error &error) {
         Body *container = body(option, Kind::Option);
@@ -1409,7 +1540,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::resizeBytes
+     * @brief bytesの長さを変更する。増えた部分はゼロ初期化する。
+     * @param bytes 対象のbytes。有効な要素借用がないことを要求する。
+     * @param count 新しいバイト数。
+     * @param error 失敗理由。失敗時は長さ・内容を維持する。
+     * @return 成功ならtrue。
      */
     bool Operations::resizeBytes(Value &bytes, size_t count, Error &error) {
         Body *container = body(bytes, Kind::Bytes);
@@ -1449,7 +1584,14 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::copyBytes
+     * @brief bytesの範囲をコピーする。全境界を先に検査し、同一本体の重なりも扱う。
+     * @param source コピー元。
+     * @param sourceOffset 元のバイト位置。
+     * @param target コピー先。
+     * @param targetOffset 先のバイト位置。
+     * @param count コピーするバイト数。
+     * @param error 失敗理由。失敗時は内容を変更しない。
+     * @return 成功ならtrue。
      */
     bool Operations::copyBytes(const Value &source, size_t sourceOffset, Value &target,
         size_t targetOffset, size_t count, Error &error) {
@@ -1470,7 +1612,14 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::readInteger
+     * @brief bytesから固定長整数を読む。C++の本体表現を直接復元しない。
+     * @param bytes コピー元。
+     * @param offset バイト位置。
+     * @param type 整数の幅と符号。
+     * @param order 明示したバイト順。
+     * @param result 空の出力スロット。
+     * @param error 型・境界等の失敗理由。
+     * @return 成功ならtrue。
      */
     bool Operations::readInteger(const Value &bytes, size_t offset, const Type &type, ByteOrder order,
         Value &result, Error &error) {
@@ -1498,7 +1647,14 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc Operations::writeInteger
+     * @brief 固定長整数をbytesへ書く。全範囲・値域を先に検査する。
+     * @param bytes 更新するbytes。
+     * @param offset バイト位置。
+     * @param type 書き込む幅と符号。
+     * @param order 明示したバイト順。
+     * @param value 書き込む整数。暗黙の幅の切捨てをしない。
+     * @param error 型・値域・境界等の失敗理由。失敗時は内容を変更しない。
+     * @return 成功ならtrue。
      */
     bool Operations::writeInteger(Value &bytes, size_t offset, const Type &type, ByteOrder order,
         const Value &value, Error &error) {
@@ -1521,19 +1677,25 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc BorrowView::BorrowView
+     * @brief 未開始のビューを作る。所有本体は確保しない。
      */
     BorrowView::BorrowView() : kind_(BorrowKind::Shared), value_(nullptr), byte_(nullptr) {
     }
 
     /**
-     * @copydoc BorrowOperations::BorrowOperations
+     * @brief 同じ共通VMの値操作を借りる。
+     * @param values このオブジェクトと全てのビューより長く生存する1-Bの値操作。
      */
     BorrowOperations::BorrowOperations(Operations &values) : values_(values) {
     }
 
     /**
-     * @copydoc BorrowOperations::beginBorrow
+     * @brief 所有スロットから読取りまたは可変の借用を開始する。
+     * @param source 生存・初期化済みのVMスロット。所有権は移さない。
+     * @param requested コンパイラーが検査した権限。
+     * @param result 未開始のビュー。
+     * @param error 型・未初期化・移動済み等の失敗理由。
+     * @return 成功ならtrue。
      */
     bool BorrowOperations::beginBorrow(Value &source, BorrowKind requested, BorrowView &result, Error &error) {
         if (result.value_ || result.byte_) {
@@ -1557,7 +1719,12 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc BorrowOperations::reborrow
+     * @brief 同じ対象へ、親の寿命と権限を越えない短い再借用を作る。
+     * @param parent 有効な借用元。
+     * @param requested 子の権限。SharedからMutableへの昇格は禁止。
+     * @param result 未開始の子ビュー。
+     * @param error 権限・未開始等の失敗理由。
+     * @return 成功ならtrue。
      */
     bool BorrowOperations::reborrow(BorrowView &parent, BorrowKind requested, BorrowView &result, Error &error) {
         if (&parent == &result || result.value_ || result.byte_) {
@@ -1577,7 +1744,13 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc BorrowOperations::borrowElement
+     * @brief 固定フィールド・list/bytes要素・Someの内容への短い再借用を作る。
+     * @param parent 対象コンテナの有効な借用。
+     * @param index Objectはフィールド番号、Optionは0、list/bytesは添字。負数補正はlist/bytesだけ。
+     * @param requested 親を越えない子の権限。
+     * @param result 未開始の子ビュー。
+     * @param error 型・境界・None・権限等の失敗理由。
+     * @return 成功ならtrue。
      */
     bool BorrowOperations::borrowElement(BorrowView &parent, int64_t index, BorrowKind requested,
         BorrowView &result, Error &error) {
@@ -1616,7 +1789,8 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc BorrowOperations::endBorrow
+     * @brief ビューを失効させる。所有者・対象部分木・ガードは解放しない。
+     * @param view 有効な借用。終了済みも許し、分岐・失敗時の条件付き終了に使える。
      */
     void BorrowOperations::endBorrow(BorrowView &view) {
         view.value_ = nullptr;
@@ -1625,7 +1799,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc BorrowOperations::copy
+     * @brief 借用先のCopyな値を独立した出力へコピーする。
+     * @param source 有効で、停止されていない借用。
+     * @param result 空の所有スロット。bytesの要素ならuint8を返す。
+     * @param error 型・失効・確保等の失敗理由。
+     * @return 成功ならtrue。
      */
     bool BorrowOperations::copy(const BorrowView &source, Value &result, Error &error) {
         if (source.byte_) {
@@ -1638,7 +1816,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc BorrowOperations::clone
+     * @brief 借用先の所有部分木を明示的に複製する。
+     * @param source 有効な読取りまたは可変の借用。
+     * @param result 空の所有スロット。
+     * @param error 型・深さ・容量・確保等の失敗理由。
+     * @return 成功ならtrue。
      */
     bool BorrowOperations::clone(const BorrowView &source, Value &result, Error &error) {
         if (source.byte_) {
@@ -1651,7 +1833,12 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc BorrowOperations::replace
+     * @brief 可変借用先を置換し、古い値を所有して返す。
+     * @param destination 有効な可変借用。子の借用がないことを事前に検査する。
+     * @param replacement 型の一致する、新しい所有値またはCopy値。成功時に移す。
+     * @param previous 空の所有スロット。成功時に古い値を受け取る。
+     * @param error 権限・型・所有権・深さ等の失敗理由。
+     * @return 成功ならtrue。
      */
     bool BorrowOperations::replace(BorrowView &destination, Value &replacement, Value &previous, Error &error) {
         if (destination.kind_ != BorrowKind::Mutable) {
@@ -1680,7 +1867,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc BorrowOperations::readValue
+     * @brief 既存のOperationsへ渡す読取り参照を同期処理中だけ取得する。
+     * @param source 有効で、停止されていない値スロットのビュー。
+     * @param result 成功時のC++内部参照。Pythonへ返さず、同期操作を越えて保持しない。
+     * @param error 失効等の失敗理由。bytes要素は値スロットを持たないためType。
+     * @return 成功ならtrue。
      */
     bool BorrowOperations::readValue(const BorrowView &source, const Value *&result, Error &error) {
         if (!source.value_) {
@@ -1692,7 +1883,11 @@ namespace FormalValues {
     }
 
     /**
-     * @copydoc BorrowOperations::writeValue
+     * @brief 既存のコンテナ操作へ渡す可変参照を同期処理中だけ取得する。
+     * @param destination 有効で、停止されていない可変の値スロットのビュー。
+     * @param result 成功時のC++内部参照。Pythonへ公開せず、同期操作を越えて保持しない。
+     * @param error 権限・失効等の失敗理由。bytes要素はType。
+     * @return 成功ならtrue。
      */
     bool BorrowOperations::writeValue(BorrowView &destination, Value *&result, Error &error) {
         if (destination.kind_ != BorrowKind::Mutable) {
@@ -1722,7 +1917,7 @@ void BytecodeVM::clearFormalValues() {
 }
 
 /**
- * @copydoc BytecodeVM::~BytecodeVM
+ * @brief Formal用の残った所有本体も解放する。既存native APIのresetはstopの契約に従う。
  */
 BytecodeVM::~BytecodeVM() {
     clearFormalValues();

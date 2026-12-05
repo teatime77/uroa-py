@@ -149,9 +149,10 @@ export class FormalDeclarationResolver {
     private readonly diagnostics: PythonDiagnostic[] = [];
 
     /**
-     * formalとして解析された木だけを受け取る。
+     * @brief formalとして解析された木だけを受け取る。
      * @param module parsePython(text, { profile: "formal" })の結果。
      * @throws {Error} standardの木が渡された場合。
+     *
      */
     constructor(private readonly module: Module) {
         if (module.profile !== "formal") {
@@ -160,8 +161,9 @@ export class FormalDeclarationResolver {
     }
 
     /**
-     * 宣言名、型注釈、署名と未対応構文を調べる。関数本体の式の型は確定しない。
-     * @returns 診断を含む宣言解析結果。診断なしでもコード生成はできない。
+     * @brief 宣言名、型注釈、署名と未対応構文を調べる。関数本体の式の型は確定しない。
+     * @return 診断を含む宣言解析結果。診断なしでもコード生成はできない。
+     *
      */
     resolve(): FormalDeclarationAnalysis {
         this.collectDeclarations();
@@ -180,7 +182,12 @@ export class FormalDeclarationResolver {
             types: this.types, diagnostics: this.diagnostics };
     }
 
-    /** 同じノード・説明の重複を除いて診断を追加し、依存先へerror型を返す。 */
+    /**
+     * @brief 同じノード・説明の重複を除いて診断を追加し、依存先へerror型を返す。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param message 元位置とともに記録する診断メッセージ。
+     * @return 依存する型解決を続けるためのerror型。
+     */
     private fail(node: AbstractSyntaxNode, message: string): FormalType {
         if (!this.diagnostics.some(diagnostic => diagnostic.node === node && diagnostic.message === message)) {
             this.diagnostics.push({ charPos: node.charPos, message, node });
@@ -188,7 +195,13 @@ export class FormalDeclarationResolver {
         return { kind: "error" };
     }
 
-    /** 型名の隠蔽と同じスコープの重複宣言を診断する。再代入の検査とは分ける。 */
+    /**
+     * @brief 型名の隠蔽と同じスコープの重複宣言を診断する。再代入の検査とは分ける。
+     * @param name 宣言する名前。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param names 同じスコープで既に宣言された名前と元ノードの表。
+     * @return 組込み名の隠蔽・他の宣言との重複がなく、登録できればtrue。
+     */
     private declareName(name: string, node: AbstractSyntaxNode, names: Map<string, AbstractSyntaxNode>): boolean {
         if (simpleTypes.has(name) || genericTypes.has(name) || dynamicNames.has(name)) {
             this.fail(node, `組込みの型・禁止機能の名前は宣言に使えません: ${name}`);
@@ -202,7 +215,9 @@ export class FormalDeclarationResolver {
         return true;
     }
 
-    /** モジュール直下のクラス・関数・型付き変数名を集め、型名の前方参照に備える。 */
+    /**
+     * @brief モジュール直下のクラス・関数・型付き変数名を集め、型名の前方参照に備える。
+     */
     private collectDeclarations(): void {
         for (const statement of this.module.block.statements) {
             if (statement instanceof ClassDefinition || statement instanceof Fn || statement instanceof TypedDeclarationStatement) {
@@ -214,10 +229,12 @@ export class FormalDeclarationResolver {
     }
 
     /**
-     * 型名・型引数・借用の使用位置を解決する。値の式やVMの領域には変換しない。
+     * @brief 型名・型引数・借用の使用位置を解決する。値の式やVMの領域には変換しない。
      * 所有コンテナや長寿命参照の型引数へ借用を埋め込むことも禁止する。
      * @param annotation 元位置付きの注釈ノード。
      * @param use 借用が許される引数・局所変数か、保持・返却先かの区別。
+     *
+     * @return 解決した型。不正な注釈ではerror型。
      */
     private resolveType(annotation: TypeExpression, use: FormalTypeUse): FormalType {
         const cached = this.types.get(annotation);
@@ -257,9 +274,12 @@ export class FormalDeclarationResolver {
     }
 
     /**
-     * 明示した引数と戻り値を解決し、同じ関数内の型付き局所宣言も集める。
+     * @brief 明示した引数と戻り値を解決し、同じ関数内の型付き局所宣言も集める。
      * __init__の先頭selfは構築中の所有クラス型、通常メソッドのselfは同じクラスの借用型とする。
      * __init__の戻り値だけは省略時None。その他の引数・戻り値の省略は診断する。
+     * @param fn 署名を解決する関数またはメソッド。
+     * @param owner メソッドを所有するクラス。通常の関数では省略する。
+     * @return 引数・戻り値・所有クラスを解決した署名。
      */
     private resolveFunctionSignature(fn: Fn, owner?: ClassDefinition): FormalFunctionSignature {
         const constructor = owner !== undefined && fn.name === "__init__";
@@ -318,7 +338,11 @@ export class FormalDeclarationResolver {
             owner, parameters, returnType };
     }
 
-    /** 固定フィールドとメソッドだけを収集し、同名のフィールド・メソッドも重複として診断する。 */
+    /**
+     * @brief 固定フィールドとメソッドだけを収集し、同名のフィールド・メソッドも重複として診断する。
+     * @param declaration 固定フィールドとメソッドを持つクラス宣言。
+     * @return 宣言順の固定フィールドとメソッド署名を持つクラスの解析結果。
+     */
     private resolveClassSignature(declaration: ClassDefinition): FormalClassSignature {
         const fields = new Map<string, FormalFieldSignature>();
         const methods = new Map<string, FormalFunctionSignature>();
@@ -348,8 +372,9 @@ export class FormalDeclarationResolver {
     }
 
     /**
-     * 解析できた構文でもformalで未対応のものを診断し、黙って読み飛ばさない。
+     * @brief 解析できた構文でもformalで未対応のものを診断し、黙って読み飛ばさない。
      * ここでの本体走査は構文の許可と型付き宣言の収集だけで、式の型や名前の束縛は検査しない。
+     * @param node 診断・操作の元位置を示す構文ノード。
      */
     private checkSupportedSyntax(node: AbstractSyntaxNode): void {
         if (node instanceof TypeExpression) {
@@ -400,20 +425,22 @@ export class FormalDeclarationResolver {
 }
 
 /**
- * formalの構文木から署名・型付き宣言だけを同期で解決する。
+ * @brief formalの構文木から署名・型付き宣言だけを同期で解決する。
  * DOM、機器API、外部モジュール読込み、バイトコード生成には接続しない。
  * @param module formalプロファイルの構文木。
- * @returns 1-Aの宣言解析結果。意味エラーはdiagnosticsに蓄積する。
+ * @return 1-Aの宣言解析結果。意味エラーはdiagnosticsに蓄積する。
+ *
  */
 export function resolveFormalDeclarations(module: Module): FormalDeclarationAnalysis {
     return new FormalDeclarationResolver(module).resolve();
 }
 
 /**
- * formalとして構文解析し、1-Aの型・宣言・署名を解析する、ブラウザーとNode.js共通の入口。
+ * @brief formalとして構文解析し、1-Aの型・宣言・署名を解析する、ブラウザーとNode.js共通の入口。
  * @param text 自作Pythonのソース。
- * @returns 宣言解析結果。module.toString()で型注釈を含むソースを再生成できる。
+ * @return 宣言解析結果。module.toString()で型注釈を含むソースを再生成できる。
  * @throws {SyntaxError} 構文不正の場合。意味エラーはdiagnosticsに返す。
+ *
  */
 export function analyzeFormalDeclarations(text: string): FormalDeclarationAnalysis {
     return resolveFormalDeclarations(parsePython(text, { profile: "formal" }));

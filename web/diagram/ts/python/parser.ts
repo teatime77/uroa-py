@@ -44,7 +44,11 @@ export class Parser {
     private readonly profile: PythonLanguageProfile;
 
     /**
+     * @brief トークン列・開始位置・言語プロファイルを保持し、入力末尾のトークンを準備する。
      * この型の状態と依存先を初期化する。
+     * @param tokens 字句解析で得た元位置付きのトークン列。
+     * @param tokenPos 解析を開始するトークンの添字。省略時は0。
+     * @param options 言語プロファイルの指定。省略時は既存のstandard。
      */
     constructor(/** 字句解析で得た元位置付きのトークン列。 */ public tokens: Token[], /** 次に解析するトークンの添字。next()が更新する。 */ public tokenPos = 0,
         /** 省略時はstandard。既存の2引数の呼出しを維持する。 */ options: PythonParseOptions = {}) {
@@ -182,9 +186,10 @@ export class Parser {
     }
 
     /**
-     * モジュール直下の文を順に読み、完成した木のparentを設定する。
+     * @brief モジュール直下の文を順に読み、完成した木のparentを設定する。
      *
      * 各ノードに元のcharPosを設定し、parseSource完了時に通常どおりparentを設定する。
+     * @return 元位置・親参照・言語プロファイルを持つ完成したモジュール。
      */
     parseSource(): Module {
         const statements: Statement[] = [];
@@ -199,9 +204,10 @@ export class Parser {
     }
 
     /**
-     * if・while・for・class・def・デコレーター付きdefまたは単純文を読み、文末の改行も検査する。
-     * @returns 元位置を保持した文の構文木。
+     * @brief if・while・for・class・def・デコレーター付きdefまたは単純文を読み、文末の改行も検査する。
+     * @return 元位置を保持した文の構文木。
      * @throws {SyntaxError} 文の構文や制御文の配置が不正な場合。
+     *
      */
     parseStatement(): Statement {
         if (this.isToken("@")) {
@@ -248,10 +254,11 @@ export class Parser {
     }
 
     /**
-     * global・return・制御キーワード・importまたは式文を読む。
+     * @brief global・return・制御キーワード・importまたは式文を読む。
      *
      * global文はGlobalStatementに識別子ごとの元位置を保持する。宣言の適用範囲・順序検査は
      * global-scope.tsでsemantic.tsが検査し、bytecode.tsはその解析結果を使う。global文自体に実行時命令はない。
+     * @return 元位置付きの単純文の構文木。
      */
     private readSimpleStatement(): Statement {
         const position = this.token.charPos;
@@ -289,7 +296,10 @@ export class Parser {
         return this.at(new CallStatement(this.parseAssignment()), position);
     }
 
-    /** formalの単一の借用withだけを読む。構文を受理しても借用検査・実行許可にはしない。 */
+    /**
+     * @brief formalの単一の借用withだけを読む。構文を受理しても借用検査・実行許可にはしない。
+     * @return 対象式・別名・本体を保持するformal専用の借用with。
+     */
     private readBorrowWith(): FormalBorrowWithStatement {
         const position = this.token.charPos;
         if (this.profile !== "formal") {
@@ -309,7 +319,10 @@ export class Parser {
             source, binding, this.parseBlock()), position);
     }
 
-    /** 名前・型・任意の初期値を読み、初期値なしをundefinedとして保持する。formalからだけ呼ぶ。 */
+    /**
+     * @brief 名前・型・任意の初期値を読み、初期値なしをundefinedとして保持する。formalからだけ呼ぶ。
+     * @return 名前・型注釈・任意の初期値を保持する宣言。
+     */
     private readTypedDeclaration(): TypedDeclarationStatement {
         const position = this.token.charPos;
         const name = this.readName();
@@ -482,8 +495,9 @@ export class Parser {
     }
 
     /**
-     * 型名と、formalの場合は入れ子の型引数を読む。値の添字Appは作らない。
+     * @brief 型名と、formalの場合は入れ子の型引数を読む。値の添字Appは作らない。
      * standardは従来の単純名だけを受理する。未知の型名と引数個数は意味解析で診断する。
+     * @return 単純名または入れ子の型引数を保持する型注釈。
      */
     private readAnnotation(): TypeExpression {
         const position = this.token.charPos;
@@ -886,11 +900,14 @@ export class Parser {
 }
 
 /**
- * ソース文字列からPython用Moduleを作る入口。
+ * @brief ソース文字列からPython用Moduleを作る入口。
  *
  * 構文解析後の名前解決・型推論とimportなしのdevice API利用はsemantic.tsが担当する。
  * options省略時は既存のstandard。formalはformal-semantic.tsの宣言解析へ渡し、実行経路へ渡さない。
  * 型注釈も通常のASTとして親参照と元位置を持ち、toString()でソースへ再生成できる。
+ * @param text 構文解析するPythonソース文字列。
+ * @param options 言語プロファイル等の構文解析指定。省略時はstandard。
+ * @return 元ソース・元位置・親参照・指定した言語プロファイルを保持するモジュール。
  */
 export function parsePython(text: string, options: PythonParseOptions = {}): Module {
     const module = new Parser(lexicalAnalysis(text), 0, options).parseSource();

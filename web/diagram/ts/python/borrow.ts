@@ -21,19 +21,38 @@ type Flow = Map<FormalVariable | FormalTemporary, FormalValueState>;
 /** 一つの経路で有効な借用とガード。分岐ごとに集合をコピーする。 */
 type Loans = { active: Set<FormalBorrow>; guards: Set<FormalGuardLifetime> };
 
-/** 借用の型注釈から参照先を取り出す。 */
+/**
+ * @brief 借用の型注釈から参照先を取り出す。
+ * @param type 検査・分類する型。
+ * @return Borrow/MutBorrowなら参照先の型。それ以外は元の型。
+ */
 function target(type: FormalType): FormalType {
     return type.kind === "borrow" || type.kind === "mutBorrow" ? type.target : type;
 }
 
-/** 所有元へ正規化後は、初期版では同じ根の全てのフィールド・添字を重なるものとする。 */
+/**
+ * @brief 所有元へ正規化後は、初期版では同じ根の全てのフィールド・添字を重なるものとする。
+ * @param left 比較する左の正規化した格納先。
+ * @param right 比較する右の正規化した格納先。
+ * @return 同じ所有元の根を持ち、重なり得る場合はtrue。
+ */
 export function formalPlacesMayOverlap(left: FormalPlace, right: FormalPlace): boolean {
     return left.root === right.root;
 }
 
-/** 型引数・クラスフィールドの内部に隠れた借用も検出し、型の再帰は宣言の同一性で打ち切る。 */
+/**
+ * @brief 型引数・クラスフィールドの内部に隠れた借用も検出し、型の再帰は宣言の同一性で打ち切る。
+ * @param type 検査・分類する型。
+ * @param declarations 1-Aで解決した宣言・クラス・関数署名と診断。
+ * @return 型引数または所有フィールドを含めて借用が存在すればtrue。
+ */
 export function containsFormalBorrow(type: FormalType, declarations: FormalDeclarationAnalysis): boolean {
     const visited = new Set<object>();
+    /**
+     * @brief 現在の型とその型引数・所有フィールドに借用が含まれるかを再帰的に調べる。
+     * @param current 再帰的に検査する現在の型。
+     * @return 現在の型またはその内部に借用が含まれていればtrue。
+     */
     const visit = (current: FormalType): boolean => {
         if (current.kind === "borrow" || current.kind === "mutBorrow") {
             return true;
@@ -72,11 +91,17 @@ export class FormalBorrowBodyAnalyzer {
     private readonly bindings = new Map<FormalVariable, FormalBorrow>();
     private readonly through = new Map<Term, FormalBorrow>();
 
-    /** 1-Aの型・署名と診断を引き継ぐ。 */
+    /**
+     * @brief 1-Aの型・署名と診断を引き継ぐ。
+     * @param declarations 1-Aで解決した宣言・クラス・関数署名と診断。
+     */
     constructor(private readonly declarations: FormalDeclarationAnalysis) {
     }
 
-    /** 1-Bへ借用を型解決する指定を渡し、その診断を保持したまま寿命を解決する。 */
+    /**
+     * @brief 1-Bへ借用を型解決する指定を渡し、その診断を保持したまま寿命を解決する。
+     * @return 型・名前・元の所有者・借用範囲と診断を保持する本体解析結果。
+     */
     analyze(): FormalBorrowBodyAnalysis {
         const body = new FormalBodyAnalyzer(this.declarations, true).analyze();
         this.places = new Map(body.places);
@@ -105,20 +130,38 @@ export class FormalBorrowBodyAnalyzer {
         return this.result;
     }
 
-    /** 同じ構文ノードの範囲は一つだけ作る。 */
+    /**
+     * @brief 同じ構文ノードの範囲は一つだけ作る。
+     * @param node 範囲を開始する呼出し・関数・借用with。
+     * @param kind 呼出し・関数・明示ブロックの寿命の種類。
+     * @param parent この範囲を包含する借用範囲。最外の範囲では省略する。
+     * @return 登録した借用範囲。
+     */
     private scope(node: App | Fn | FormalBorrowWithStatement, kind: FormalBorrowScope["kind"], parent?: FormalBorrowScope): FormalBorrowScope {
         const value = { id: this.nextScope++, kind, node, parent };
         this.scopes.set(node, value);
         return value;
     }
 
-    /** 所有する一時値も、借用の元として追跡する。 */
+    /**
+     * @brief 所有する一時値も、借用の元として追跡する。
+     * @param term 解析・評価する元の式。
+     * @return 元の所有元へ正規化した格納先。場所を持たない式では一時所有者の根。
+     */
     private place(term: Term): FormalPlace {
         const temporary = this.result.temporaries.get(term)!;
         return this.places.get(term) ?? { root: temporary, path: [], type: target(temporary.type) };
     }
 
-    /** 参照先の所有者へ結び付ける。借用そのものを新しい所有者にはしない。 */
+    /**
+     * @brief 参照先の所有者へ結び付ける。借用そのものを新しい所有者にはしない。
+     * @param origin 借用を開始する元の構文ノード。
+     * @param kind 読取り借用か排他的可変借用かの種別。
+     * @param place 所有元へ正規化した対象の格納先。
+     * @param scope 借用が有効な範囲。
+     * @param parent 再借用元。所有者から直接借りる場合は省略する。
+     * @return 所有元・親・寿命へ結び付けて登録した借用。
+     */
     private loan(origin: AbstractSyntaxNode, kind: FormalBorrowKind, place: FormalPlace,
         scope: FormalBorrowScope, parent?: FormalBorrow): FormalBorrow {
         const loan = { id: this.nextBorrow++, kind, place, scope, origin, parent, guard: parent?.guard };
@@ -126,7 +169,13 @@ export class FormalBorrowBodyAnalyzer {
         return loan;
     }
 
-    /** 対象式を評価してから開始する借用を登録する。明示借用の二重開始はしない。 */
+    /**
+     * @brief 対象式を評価してから開始する借用を登録する。明示借用の二重開始はしない。
+     * @param term 解析・評価する元の式。
+     * @param kind 引数に必要な読取りまたは可変の権限。
+     * @param scope 借用を保持する範囲。呼出し引数では評価開始から同期呼出し終了まで。
+     * @return 既存の明示借用、または引数用に登録した新しい借用。
+     */
     private argument(term: Term, kind: FormalBorrowKind, scope: FormalBorrowScope): FormalBorrow {
         const existing = this.borrows.get(term);
         if (existing !== undefined) {
@@ -135,7 +184,12 @@ export class FormalBorrowBodyAnalyzer {
         return this.loan(term, kind, this.place(term), scope, this.through.get(term));
     }
 
-    /** ソース順に式を解決する。呼出し引数以外のborrow式は診断する。 */
+    /**
+     * @brief ソース順に式を解決する。呼出し引数以外のborrow式は診断する。
+     * @param term 解析・評価する元の式。
+     * @param enclosing 対象式を包含する借用範囲。モジュール直下などではundefined。
+     * @param argument 借用型の仮引数やメソッドselfへ渡す式ならtrue。
+     */
     private term(term: Term, enclosing: FormalBorrowScope | undefined, argument = false): void {
         if (term instanceof RefVar) {
             const variable = this.result.references.get(term);
@@ -225,7 +279,11 @@ export class FormalBorrowBodyAnalyzer {
         }
     }
 
-    /** withの別名は関数全体で名前を重ねず、範囲外の参照も同じ借用の失効として診断する。 */
+    /**
+     * @brief withの別名は関数全体で名前を重ねず、範囲外の参照も同じ借用の失効として診断する。
+     * @param block ソース順に検査する文列。
+     * @param scope 文列を包含する借用範囲。モジュール直下ではundefined。
+     */
     private block(block: BlockStatement, scope: FormalBorrowScope | undefined): void {
         for (const statement of block.statements) {
             if (statement instanceof FormalBorrowWithStatement) {
@@ -285,12 +343,19 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
     private readonly normalEnds = new Map<AbstractSyntaxNode, FormalBorrowOperation[]>();
     private readonly errorEnds = new Map<AbstractSyntaxNode, FormalBorrowOperation[]>();
 
-    /** 同じ型・所有元の表を1-Bと共有する。 */
+    /**
+     * @brief 同じ型・所有元の表を1-Bと共有する。
+     * @param borrowed 型・借用元・寿命を解決した1-Cの本体解析結果。
+     */
     constructor(private readonly borrowed: FormalBorrowBodyAnalysis) {
         super(borrowed);
     }
 
-    /** 初回の状態も空の借用集合を持つ。 */
+    /**
+     * @brief 初回の状態も空の借用集合を持つ。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     * @return この所有状態と同じ経路に対応する借用・ガードの集合。未登録なら空の集合を作る。
+     */
     private state(flow: FormalFlowState): Loans {
         let state = this.loans.get(flow);
         if (state === undefined) {
@@ -300,7 +365,11 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         return state;
     }
 
-    /** 所有状態と借用集合を同時にコピーする。 */
+    /**
+     * @brief 所有状態と借用集合を同時にコピーする。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     * @return 分岐から独立して更新できる所有・初期化状態。
+     */
     protected copyFlow(flow: FormalFlowState): Flow {
         const result = super.copyFlow(flow);
         const source = this.state(flow);
@@ -308,7 +377,11 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         return result;
     }
 
-    /** 合流では残り得る借用を全て保ち、全経路で生存するガードだけを保つ。 */
+    /**
+     * @brief 合流では残り得る借用を全て保ち、全経路で生存するガードだけを保つ。
+     * @param states 合流する到達経路の状態一覧。
+     * @return 分岐から独立して更新できる所有・初期化状態。
+     */
     protected mergeStates(states: readonly FormalFlowState[]): Flow {
         const result = super.mergeStates(states);
         this.loans.set(result, { active: new Set(states.flatMap(state => [...this.state(state).active])),
@@ -316,7 +389,12 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         return result;
     }
 
-    /** 有限個の借用と所有状態がともに収束するまで反復を検査する。 */
+    /**
+     * @brief 有限個の借用と所有状態がともに収束するまで反復を検査する。
+     * @param left 比較する左のフロー状態。
+     * @param right 比較する右のフロー状態。
+     * @return 所有状態と有効な借用・ガードの集合が全て一致すればtrue。
+     */
     protected flowsEqual(left: FormalFlowState, right: FormalFlowState): boolean {
         const a = this.state(left);
         const b = this.state(right);
@@ -324,14 +402,23 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
             && a.guards.size === b.guards.size && [...a.guards].every(guard => b.guards.has(guard));
     }
 
-    /** 短絡の合流でも所有状態と借用集合を分離しない。 */
+    /**
+     * @brief 短絡の合流でも所有状態と借用集合を分離しない。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     * @param merged 到達経路を合流した状態。
+     */
     protected overwriteFlow(flow: Flow, merged: FormalFlowState): void {
         super.overwriteFlow(flow, merged);
         const source = this.state(merged);
         this.loans.set(flow, { active: new Set(source.active), guards: new Set(source.guards) });
     }
 
-    /** 再借用元をたどる。先祖の借用自体は子の許可されたアクセスと競合させない。 */
+    /**
+     * @brief 再借用元をたどる。先祖の借用自体は子の許可されたアクセスと競合させない。
+     * @param parent 先祖かどうかを調べる借用。
+     * @param loan 親をたどり始める借用。undefinedなら先祖は存在しない。
+     * @return parentがloan自身またはその再借用元の先祖であればtrue。
+     */
     private ancestor(parent: FormalBorrow, loan: FormalBorrow | undefined): boolean {
         for (; loan !== undefined; loan = loan.parent) {
             if (parent === loan) {
@@ -341,7 +428,12 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         return false;
     }
 
-    /** 範囲の包含関係は明示した親だけで判定する。最終使用位置の推論はしない。 */
+    /**
+     * @brief 範囲の包含関係は明示した親だけで判定する。最終使用位置の推論はしない。
+     * @param scope 包含されているかを調べる内側の範囲。
+     * @param limit 越えてはならない外側の借用範囲。
+     * @return scope自身またはその外側の範囲にlimitがあればtrue。
+     */
     private within(scope: FormalBorrowScope, limit: FormalBorrowScope): boolean {
         for (let current: FormalBorrowScope | undefined = scope; current !== undefined; current = current.parent) {
             if (current === limit) {
@@ -351,12 +443,22 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         return false;
     }
 
-    /** 有効な子を持つ可変の親は通常アクセスを停止する。 */
+    /**
+     * @brief 有効な子を持つ可変の親は通常アクセスを停止する。
+     * @param loan 対象と寿命を検査する借用。
+     * @param state この経路で有効な借用とガードの集合。
+     * @return 可変の親が有効な子を持ち、通常アクセスを停止していればtrue。
+     */
     private suspended(loan: FormalBorrow, state: Loans): boolean {
         return loan.kind === "mutable" && [...state.active].some(child => child !== loan && this.ancestor(loan, child));
     }
 
-    /** 再借用元と、その全てのガード依存がまだ有効かを確認する。 */
+    /**
+     * @brief 再借用元と、その全てのガード依存がまだ有効かを確認する。
+     * @param loan 対象と寿命を検査する借用。
+     * @param state この経路で有効な借用とガードの集合。
+     * @return 借用自身・全ての再借用元・依存ガードが有効ならtrue。
+     */
     private live(loan: FormalBorrow, state: Loans): boolean {
         for (let current: FormalBorrow | undefined = loan; current !== undefined; current = current.parent) {
             if (!state.active.has(current) || (current.guard !== undefined && !state.guards.has(current.guard))) {
@@ -366,7 +468,11 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         return true;
     }
 
-    /** 組込みAPIの型付きメタデータで宣言された寿命だけを有効にする。Pythonの任意値は使わない。 */
+    /**
+     * @brief 組込みAPIの型付きメタデータで宣言された寿命だけを有効にする。Pythonの任意値は使わない。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     */
     private enterGuards(node: AbstractSyntaxNode, flow: Flow): void {
         for (const guard of this.borrowed.guards.values()) {
             if (guard.scope.node === node) {
@@ -375,7 +481,11 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         }
     }
 
-    /** 元位置付きで開始を記録し、未初期化・競合・寿命・権限を先に検査する。 */
+    /**
+     * @brief 元位置付きで開始を記録し、未初期化・競合・寿命・権限を先に検査する。
+     * @param loan 対象と寿命を検査する借用。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     */
     private begin(loan: FormalBorrow, flow: Flow): void {
         const state = this.state(flow);
         if (state.active.has(loan)) {
@@ -412,7 +522,11 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         state.active.add(loan);
     }
 
-    /** 仮引数の借用は関数に入ってから出るまで有効。所有権は増やさない。 */
+    /**
+     * @brief 仮引数の借用は関数に入ってから出るまで有効。所有権は増やさない。
+     * @param scope 借用仮引数とガードを有効にする関数またはモジュール。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     */
     protected enterScope(scope: Fn | Module, flow: Flow): void {
         this.enterGuards(scope, flow);
         if (scope instanceof Fn) {
@@ -425,7 +539,13 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         }
     }
 
-    /** 操作がどの借用の権限で行われるかを、元の式から求める。 */
+    /**
+     * @brief 操作がどの借用の権限で行われるかを、元の式から求める。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param place 所有元へ正規化した対象の格納先。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     * @return 対象へのアクセスに使う借用。対応する借用経路がなければundefined。
+     */
     private through(node: AbstractSyntaxNode, place: FormalPlace, flow: FormalFlowState): FormalBorrow | undefined {
         const first = node instanceof App ? node.args[0] : undefined;
         const terms = [node, first].filter((term): term is Term => term instanceof Term);
@@ -439,7 +559,11 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         return undefined;
     }
 
-    /** 有効な借用によるアクセスだけを許し、所有者からの競合する直接操作を拒否する。 */
+    /**
+     * @brief 有効な借用によるアクセスだけを許し、所有者からの競合する直接操作を拒否する。
+     * @param access 対象・操作種別・借用経路・元位置を持つアクセス。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     */
     private access(access: FormalBorrowAccess, flow: FormalFlowState): void {
         const state = this.state(flow);
         const through = access.through;
@@ -459,13 +583,23 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         }
     }
 
-    /** 1-Bの初期化・Option検査と同じ位置で借用権限を検査する。 */
+    /**
+     * @brief 1-Bの初期化・Option検査と同じ位置で借用権限を検査する。
+     * @param place 所有元へ正規化した対象の格納先。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     * @param writing trueなら格納先としてのアクセス、falseなら値の読取りとして検査する。
+     */
     protected read(place: FormalPlace, node: AbstractSyntaxNode, flow: FormalFlowState, writing = false): void {
         this.access({ node, place, kind: writing ? "write" : "read", through: this.through(node, place, flow) }, flow);
         super.read(place, node, flow, writing);
     }
 
-    /** 移動・破棄・格納の効果も同じ表へ記録する。 */
+    /**
+     * @brief 移動・破棄・格納の効果も同じ表へ記録する。
+     * @param operation 元位置と入出力を持つ所有操作。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     */
     protected emit(operation: FormalMemoryOperation, flow: FormalFlowState): void {
         const place = operation.kind === "replace" || operation.kind === "initialize" ? operation.target
             : operation.kind === "move" || operation.kind === "drop" ? operation.input : undefined;
@@ -481,7 +615,13 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         }
     }
 
-    /** 引数評価後の借用開始。後続の引数を評価する前に有効にする。 */
+    /**
+     * @brief 引数評価後の借用開始。後続の引数を評価する前に有効にする。
+     * @param term 解析・評価する元の式。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     * @param writing trueなら格納先としてのアクセス、falseなら値の読取りとして検査する。
+     * @return 解決した格納先。新しい値を生成する式など、格納先がない場合はundefined。
+     */
     protected address(term: Term, flow: Flow, writing = false): FormalPlace | undefined {
         const place = super.address(term, flow, writing);
         const loan = this.borrowed.borrows.get(term);
@@ -491,7 +631,11 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         return place;
     }
 
-    /** 一つの式の評価が終わったら、その同期呼出しの借用を終了する。 */
+    /**
+     * @brief 一つの式の評価が終わったら、その同期呼出しの借用を終了する。
+     * @param term 解析・評価する元の式。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     */
     protected evaluate(term: Term, flow: Flow): void {
         this.enterGuards(term, flow);
         super.evaluate(term, flow);
@@ -506,7 +650,11 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         this.after.set(term, this.copyFlow(flow));
     }
 
-    /** 更新組込みはreceiverや出力バッファの借用権限で実行する。子の借用中の配置変更を拒否する。 */
+    /**
+     * @brief 更新組込みはreceiverや出力バッファの借用権限で実行する。子の借用中の配置変更を拒否する。
+     * @param app 解析・評価する演算または呼出しの構文木。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     */
     protected call(app: App, flow: Flow): void {
         super.call(app, flow);
         const call = this.borrowed.calls.get(app);
@@ -525,18 +673,33 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         }
     }
 
-    /** withが借りている一時所有者を、文末の一時値解放から除外する。 */
+    /**
+     * @brief withが借りている一時所有者を、文末の一時値解放から除外する。
+     * @param root 変数または一時値の所有する根。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     * @return 有効な借用がこの根を参照し、所有者を保持する必要があればtrue。
+     */
     protected keepTemporary(root: FormalVariable | FormalTemporary, flow: FormalFlowState): boolean {
         return [...this.state(flow).active].some(loan => loan.place.root === root);
     }
 
-    /** 開始の逆順なら子が親より先に終了する。所有者のdropはこの後に行う。 */
+    /**
+     * @brief 開始の逆順なら子が親より先に終了する。所有者のdropはこの後に行う。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     * @param scope 終了対象を絞る範囲。省略時はこの経路の全ての借用を対象とする。
+     * @return 子から親の順に並べた、開始済みの場合だけ実行する借用終了操作。
+     */
     private ends(node: AbstractSyntaxNode, flow: FormalFlowState, scope?: FormalBorrowScope): FormalBorrowOperation[] {
         return [...this.state(flow).active].reverse().filter(loan => scope === undefined || this.within(loan.scope, scope))
             .map(borrow => ({ node, kind: "end-borrow", borrow, ifActive: true }));
     }
 
-    /** 同じ式内のclone・結果移転等の各失敗位置をまとめ、開始済みの子を必ず先に終了する。 */
+    /**
+     * @brief 同じ式内のclone・結果移転等の各失敗位置をまとめ、開始済みの子を必ず先に終了する。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     */
     private recordErrorEnds(node: AbstractSyntaxNode, flow: FormalFlowState): void {
         const loans = new Set<FormalBorrow>();
         for (const operation of [...this.errorEnds.get(node) ?? [], ...this.ends(node, flow)]) {
@@ -548,7 +711,13 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
             .map(borrow => ({ node, kind: "end-borrow", borrow, ifActive: true })));
     }
 
-    /** 通常の範囲終了では状態からも借用を除き、親の可変借用を再開する。 */
+    /**
+     * @brief 通常の範囲終了では状態からも借用を除き、親の可変借用を再開する。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param scope 終了する借用範囲。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     * @param phase 添字評価後または格納前という終了位置。省略時は通常の範囲終了。
+     */
     private endScope(node: AbstractSyntaxNode, scope: FormalBorrowScope, flow: Flow,
         phase?: "after-index" | "before-store"): void {
         const ends = this.ends(node, flow, scope);
@@ -573,7 +742,11 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         }
     }
 
-    /** コンテナを得てから添字を評価する間、借用を開始する。 */
+    /**
+     * @brief コンテナを得てから添字を評価する間、借用を開始する。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     */
     protected beforeIndex(node: App, flow: Flow): void {
         const loan = this.borrowed.indexBorrows.get(node);
         if (loan !== undefined) {
@@ -581,7 +754,11 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         }
     }
 
-    /** 添字を得たら短い借用を終了し、元の可変借用の権限で要素へアクセスする。 */
+    /**
+     * @brief 添字を得たら短い借用を終了し、元の可変借用の権限で要素へアクセスする。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     */
     protected afterIndex(node: App, flow: Flow): void {
         const loan = this.borrowed.indexBorrows.get(node);
         if (loan !== undefined) {
@@ -589,7 +766,11 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         }
     }
 
-    /** RHSの間に保持した場所を解放してから、複合代入の最終格納を行う。 */
+    /**
+     * @brief RHSの間に保持した場所を解放してから、複合代入の最終格納を行う。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     */
     protected beforeStore(node: App, flow: Flow): void {
         const scope = this.borrowed.scopes.get(node);
         if (scope !== undefined) {
@@ -597,7 +778,13 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         }
     }
 
-    /** 正常終了と失敗の両方で、借用を終了してから所有者を破棄する。 */
+    /**
+     * @brief 正常終了と失敗の両方で、借用を終了してから所有者を破棄する。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     * @param normal trueなら正常終了、falseなら失敗時の解放として扱う。
+     * @return 1-Bの所有値の解放操作。借用終了は対応する統合表へ先行登録する。
+     */
     protected cleanup(node: AbstractSyntaxNode, flow: FormalFlowState, normal = false): readonly FormalMemoryOperation[] {
         if (this.emitEnabled) {
             if (normal) {
@@ -610,7 +797,11 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         return super.cleanup(node, flow, normal);
     }
 
-    /** ループの外へ出るときだけ、そのループ内で開始したwithを終了する。 */
+    /**
+     * @brief ループの外へ出るときだけ、そのループ内で開始したwithを終了する。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     */
     protected jump(node: Statement, flow: Flow): void {
         for (const ancestor of node.ancestors()) {
             if (ancestor instanceof WhileStatement) {
@@ -623,7 +814,12 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         this.releaseTemporaries(node, flow);
     }
 
-    /** withに入ってから別名を有効にし、ブロック内で作った所有値の外部格納も通常どおり検査する。 */
+    /**
+     * @brief withに入ってから別名を有効にし、ブロック内で作った所有値の外部格納も通常どおり検査する。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     * @return 後続へ進める正常経路の状態。全経路でreturnやループ脱出となる場合はundefined。
+     */
     protected statement(node: Statement, flow: Flow): Flow | undefined {
         if (node instanceof FormalBorrowWithStatement) {
             this.evaluate(node.source, flow);
@@ -646,12 +842,26 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
         return result;
     }
 
-    /** 1-Bの結果へ統合した借用状態と操作表を付ける。実行許可や自動証明の結果ではない。 */
+    /**
+     * @brief 1-Bの結果へ統合した借用状態と操作表を付ける。実行許可や自動証明の結果ではない。
+     * @return 所有権・借用・寿命の診断、経路の状態、統合した操作表を持つ解析結果。実行許可ではない。
+     */
     analyzeBorrows(): FormalBorrowAnalysis {
         const ownership = super.analyze();
+        /**
+         * @brief 所有状態に対応する借用・停止・ガードの集合を結果用にコピーする。
+         * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+         * @return 借用・停止した親・ガードの集合をコピーした、所有状態に対応するスナップショット。
+         */
         const snapshot = (flow: FormalFlowState): FormalBorrowFlowState => ({ ownership: flow,
             active: new Set(this.state(flow).active), guards: new Set(this.state(flow).guards),
             suspended: new Set([...this.state(flow).active].filter(loan => this.suspended(loan, this.state(flow)))) });
+        /**
+         * @brief 借用終了と所有値の解放を、同じノードの終了操作へ統合する。
+         * @param ends 所有値の解放より先に実行する、ノードごとの借用終了操作。
+         * @param cleanup 1-Bが各ノードへ登録した所有値の解放操作。
+         * @return 各ノードで借用終了を所有値の解放より先に並べた操作表。
+         */
         const merge = (ends: Map<AbstractSyntaxNode, FormalBorrowOperation[]>, cleanup: ReadonlyMap<AbstractSyntaxNode, readonly FormalMemoryOperation[]>) =>
             new Map([...new Set([...ends.keys(), ...cleanup.keys()])].map(node => [node, [...ends.get(node) ?? [], ...cleanup.get(node) ?? []]]));
         return { profile: "formal", phase: "borrows", body: this.borrowed, ownership,
@@ -664,11 +874,17 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
 
 /** 所有権・初期化・借用を同じフローで検査する1-Cの公開クラス。 */
 export class FormalBorrowChecker {
-    /** 型と借用元の解決結果を保持する。 */
+    /**
+     * @brief 型と借用元の解決結果を保持する。
+     * @param body 前段の型・名前・格納先の解析結果。診断も引き継ぐ。
+     */
     constructor(private readonly body: FormalBorrowBodyAnalysis) {
     }
 
-    /** 借用型を含む所有コンテナ・返却等の逃避も拒否する。 */
+    /**
+     * @brief 借用型を含む所有コンテナ・返却等の逃避も拒否する。
+     * @return 所有権・借用・寿命の診断、経路の状態、統合した操作表を持つ解析結果。実行許可ではない。
+     */
     analyze(): FormalBorrowAnalysis {
         const diagnostics = [...this.body.diagnostics];
         for (const [term, type] of this.body.types) {
@@ -680,17 +896,29 @@ export class FormalBorrowChecker {
     }
 }
 
-/** 借用構文を含めて本体を型解決する。 */
+/**
+ * @brief 借用構文を含めて本体を型解決する。
+ * @param declarations 1-Aで解決した宣言・クラス・関数署名と診断。
+ * @return 型・名前・元の所有者・借用範囲と診断を保持する本体解析結果。
+ */
 export function analyzeFormalBorrowBodies(declarations: FormalDeclarationAnalysis): FormalBorrowBodyAnalysis {
     return new FormalBorrowBodyAnalyzer(declarations).analyze();
 }
 
-/** 宣言済みの型・借用元を使って所有権と借用を検査する。 */
+/**
+ * @brief 宣言済みの型・借用元を使って所有権と借用を検査する。
+ * @param body 前段の型・名前・格納先の解析結果。診断も引き継ぐ。
+ * @return 所有権・借用・寿命の診断、経路の状態、統合した操作表を持つ解析結果。実行許可ではない。
+ */
 export function analyzeFormalBorrows(body: FormalBorrowBodyAnalysis): FormalBorrowAnalysis {
     return new FormalBorrowChecker(body).analyze();
 }
 
-/** formalソースの1-A〜1-Cを同期で解析する。構文エラーはSyntaxError、意味エラーはdiagnosticsに保持する。 */
+/**
+ * @brief formalソースの1-A〜1-Cを同期で解析する。構文エラーはSyntaxError、意味エラーはdiagnosticsに保持する。
+ * @param source formalとして解析するPythonソース文字列。
+ * @return 所有権・借用・寿命の診断、経路の状態、統合した操作表を持つ解析結果。実行許可ではない。
+ */
 export function analyzeFormalStage1C(source: string): FormalBorrowAnalysis {
     return analyzeFormalBorrows(analyzeFormalBorrowBodies(analyzeFormalDeclarations(source)));
 }

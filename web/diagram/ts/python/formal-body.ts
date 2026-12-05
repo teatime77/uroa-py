@@ -26,17 +26,29 @@ const builtinNames = new Set([
     "Borrow", "MutBorrow", "WeakRef", "ObjectID", "True", "False", "None", "borrow", "borrow_mut"
 ]);
 
-/** 借用先の型を読む。借用寿命・競合の証明は1-Cの責任。 */
+/**
+ * @brief 借用先の型を読む。借用寿命・競合の証明は1-Cの責任。
+ * @param type 検査・分類する型。
+ * @return Borrow/MutBorrowなら参照先の型。それ以外は元の型。
+ */
 function targetType(type: FormalType): FormalType {
     return type.kind === "borrow" || type.kind === "mutBorrow" ? type.target : type;
 }
 
-/** boolを数値へ混ぜない。 */
+/**
+ * @brief boolを数値へ混ぜない。
+ * @param type 検査・分類する型。
+ * @return bool以外の数値スカラー型であればtrue。
+ */
 function numeric(type: FormalType): boolean {
     return type.kind === "scalar" && type.name !== "bool";
 }
 
-/** 関数末尾への到達可能性を保守的に調べる。ループが終了しないことは証明しない。 */
+/**
+ * @brief 関数末尾への到達可能性を保守的に調べる。ループが終了しないことは証明しない。
+ * @param block ソース順に検査する文列。
+ * @return 関数末尾へ到達する可能性があればtrue。全経路がreturnする場合はfalse。
+ */
 function fallsThrough(block: BlockStatement): boolean {
     for (const statement of block.statements) {
         if (statement instanceof ReturnStatement) {
@@ -81,12 +93,19 @@ export class FormalBodyAnalyzer {
     /** 戻り値の検査で使う署名。 */
     private readonly signatures = new Map<Fn, FormalFunctionSignature>();
 
-    /** 元の木と前段の診断を保持する。 */
+    /**
+     * @brief 元の木と前段の診断を保持する。
+     * @param declarations 1-Aの宣言・署名・型注釈と、その解析の診断。
+     * @param borrowEnabled trueなら1-C用の借用式と借用withを型解決する。競合・寿命の検査は後段で行う。
+     */
     constructor(private readonly declarations: FormalDeclarationAnalysis, private readonly borrowEnabled = false) {
         this.diagnostics = [...declarations.diagnostics, ...validateFormalOwnedTypes(declarations)];
     }
 
-    /** 型・名前・一時値を確定する。エラーのある入力は所有操作へ変換しない。 */
+    /**
+     * @brief 型・名前・一時値を確定する。エラーのある入力は所有操作へ変換しない。
+     * @return 式の型・名前・格納先・一時値・呼出し先と診断を保持する本体解析結果。
+     */
     analyze(): FormalBodyAnalysis {
         const module = this.declarations.module;
         this.variables.set(module, new Map());
@@ -117,20 +136,35 @@ export class FormalBodyAnalyzer {
             calls: this.calls, diagnostics: this.diagnostics };
     }
 
-    /** 元位置付きの診断を追加する。 */
+    /**
+     * @brief 元位置付きの診断を追加する。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     * @param message 元位置とともに記録する診断メッセージ。
+     * @return 診断回復用のerror型。
+     */
     private fail(node: AbstractSyntaxNode, message: string): FormalType {
         this.diagnostics.push({ node, charPos: node.charPos, message });
         return errorType;
     }
 
-    /** 型の違いは明示変換を要求する。 */
+    /**
+     * @brief 型の違いは明示変換を要求する。
+     * @param actual 実際に得られた型。
+     * @param expected 代入先・仮引数などが要求する型。
+     * @param node 診断・操作の元位置を示す構文ノード。
+     */
     private compatible(actual: FormalType, expected: FormalType, node: AbstractSyntaxNode): void {
         if (actual.kind !== "error" && expected.kind !== "error" && !sameFormalType(actual, expected)) {
             this.fail(node, "型が一致しません。数値の幅・符号の変更には明示変換を使ってください");
         }
     }
 
-    /** 各式の一時値は一度だけ登録する。変数を読む場合でも、その変数と一時値の所有先を区別する。 */
+    /**
+     * @brief 各式の一時値は一度だけ登録する。変数を読む場合でも、その変数と一時値の所有先を区別する。
+     * @param term 解析・評価する元の式。
+     * @param type この式の型と一時スロットへ登録する型。
+     * @return 登録した式の型。
+     */
     private remember(term: Term, type: FormalType): FormalType {
         this.types.set(term, type);
         if (!this.temporaries.has(term)) {
@@ -139,7 +173,10 @@ export class FormalBodyAnalyzer {
         return type;
     }
 
-    /** 引数と局所変数は別スコープ。可変大域値を関数から暗黙に利用しない。 */
+    /**
+     * @brief 引数と局所変数は別スコープ。可変大域値を関数から暗黙に利用しない。
+     * @param signature 引数・戻り値・所有クラスを解決した関数署名。
+     */
     private analyzeFunction(signature: FormalFunctionSignature): void {
         const fn = signature.declaration;
         const variables = new Map<string, FormalVariable>();
@@ -157,14 +194,22 @@ export class FormalBodyAnalyzer {
         }
     }
 
-    /** 元の文列の順序を保つ。 */
+    /**
+     * @brief 元の文列の順序を保つ。
+     * @param block ソース順に検査する文列。
+     * @param scope 変数を解決する関数またはモジュール。
+     */
     private block(block: BlockStatement, scope: Fn | Module): void {
         for (const statement of block.statements) {
             this.statement(statement, scope);
         }
     }
 
-    /** 型付き宣言・代入・制御文の型を検査する。 */
+    /**
+     * @brief 型付き宣言・代入・制御文の型を検査する。
+     * @param statement 検査する代入・制御文などの構文木。
+     * @param scope 変数を解決する関数またはモジュール。
+     */
     private statement(statement: Statement, scope: Fn | Module): void {
         if (statement instanceof FormalBorrowWithStatement) {
             if (!this.borrowEnabled) {
@@ -264,7 +309,13 @@ export class FormalBodyAnalyzer {
         }
     }
 
-    /** リテラルには代入先・仮引数等の数値幅を伝える。 */
+    /**
+     * @brief リテラルには代入先・仮引数等の数値幅を伝える。
+     * @param term 解析・評価する元の式。
+     * @param scope 変数を解決する関数またはモジュール。
+     * @param expected 代入先や仮引数などから求めた期待する型。省略時は文脈を指定しない。
+     * @return 型解決した式の型。型が不正な場合はerror型。
+     */
     private expression(term: Term, scope: Fn | Module, expected?: FormalType): FormalType {
         let type: FormalType = errorType;
         if (term instanceof ConstNum || (term instanceof App && term.fncName === "-" && term.args[0] instanceof ConstNum && term.args.length === 1)) {
@@ -367,7 +418,12 @@ export class FormalBodyAnalyzer {
         return this.remember(term, type);
     }
 
-    /** フィールド・要素のアクセス先を元の根へ結び付け、所有値の暗黙コピーを後段で検出できるようにする。 */
+    /**
+     * @brief フィールド・要素のアクセス先を元の根へ結び付け、所有値の暗黙コピーを後段で検出できるようにする。
+     * @param app 解析・評価する演算または呼出しの構文木。
+     * @param scope 対象や添字の変数を解決する関数またはモジュール。
+     * @return フィールドまたは要素の型。不正なアクセスではerror型。
+     */
     private access(app: App, scope: Fn | Module): FormalType {
         const base = app.args[0];
         const baseType = targetType(this.expression(base, scope));
@@ -401,7 +457,13 @@ export class FormalBodyAnalyzer {
         return type;
     }
 
-    /** 呼出し先を静的に決める。型注釈だけの名前を実行時の一般オブジェクトにはしない。 */
+    /**
+     * @brief 呼出し先を静的に決める。型注釈だけの名前を実行時の一般オブジェクトにはしない。
+     * @param app 解析・評価する演算または呼出しの構文木。
+     * @param scope 実引数の変数を解決する関数またはモジュール。
+     * @param expected 代入先や仮引数などから求めた期待する型。省略時は文脈を指定しない。
+     * @return 呼出し先の戻り値型または構築するクラス型。不正な呼出しではerror型。
+     */
     private call(app: App, scope: Fn | Module, expected?: FormalType): FormalType {
         if (this.variables.get(scope)?.has(app.fncName)) {
             return this.fail(app, "変数の値を関数として呼び出すことはできません");
@@ -443,7 +505,13 @@ export class FormalBodyAnalyzer {
         return this.resolveBuiltin(app, scope, expected);
     }
 
-    /** キーワードでも式の評価順は元の順とし、宣言の仮引数へ対応付ける。 */
+    /**
+     * @brief キーワードでも式の評価順は元の順とし、宣言の仮引数へ対応付ける。
+     * @param app 解析・評価する演算または呼出しの構文木。
+     * @param args ソースに記載した順の実引数。
+     * @param parameters 呼出し先の宣言順の仮引数名と型。
+     * @param scope 実引数を型解決する関数またはモジュール。
+     */
     private arguments(app: App, args: readonly Term[], parameters: readonly { declaration: { name: string }; type: FormalType }[], scope: Fn | Module): void {
         const used = new Set<number>();
         for (const [index, argument] of args.entries()) {
@@ -465,15 +533,30 @@ export class FormalBodyAnalyzer {
     }
 
     /**
-     * 組込みは静的な名前と型で解決する。整数バイナリAPIは(data, offset, 型名, order[, value])。
+     * @brief 組込みは静的な名前と型で解決する。整数バイナリAPIは(data, offset, 型名, order[, value])。
      * orderは"little"/"big"リテラル、list/Optionの生成は型付きの文脈を要求する。
+     * @param app 解析・評価する演算または呼出しの構文木。
+     * @param scope 組込み操作の引数を型解決する関数またはモジュール。
+     * @param expected 代入先や仮引数などから求めた期待する型。省略時は文脈を指定しない。
+     * @param member メソッドの呼出し元・対象型・名前。通常の関数呼出しでは省略する。
+     * @return 組込み操作の結果型。未対応・不正な呼出しではerror型。
      */
     private resolveBuiltin(app: App, scope: Fn | Module, expected?: FormalType,
         member?: { receiver: Term; type: FormalType; name: string }): FormalType {
         const args = member === undefined ? app.args : app.args.slice(1);
         const name = member?.name ?? app.fncName;
+        /**
+         * @brief 位置引数を指定した型の文脈で解決し、不足していれば診断する。
+         * @param index 組込み操作の位置引数番号。
+         * @param context 引数のリテラル等へ伝える型の文脈。省略時は推論する。
+         * @return 型解決した位置引数の型。不足時は診断を追加してerror型。
+         */
         const argument = (index: number, context?: FormalType): FormalType => args[index] === undefined
             ? this.fail(app, "組込み操作の引数が不足しています") : this.expression(args[index], scope, context);
+        /**
+         * @brief 組込み操作の位置引数の個数と、キーワード引数がないことを検査する。
+         * @param n 必要な位置引数の個数。
+         */
         const count = (n: number): void => {
             if (args.length !== n || args.some(value => value instanceof KeywordArgument)) {
                 this.fail(app, `この組込み操作には位置引数が${n}個必要です`);
@@ -633,7 +716,11 @@ export class FormalBodyAnalyzer {
     }
 }
 
-/** 1-Aの結果から本体の型を解析する。 */
+/**
+ * @brief 1-Aの結果から本体の型を解析する。
+ * @param declarations 1-Aで解決した宣言・クラス・関数署名と診断。
+ * @return 式の型・名前・格納先・一時値・呼出し先と診断を保持する本体解析結果。
+ */
 export function analyzeFormalBodies(declarations: FormalDeclarationAnalysis): FormalBodyAnalysis {
     return new FormalBodyAnalyzer(declarations).analyze();
 }

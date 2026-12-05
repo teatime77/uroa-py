@@ -138,20 +138,27 @@ export abstract class AbstractSyntaxNode {
  */
 export class TypeExpression extends AbstractSyntaxNode {
     /**
-     * 型名と型引数を保持する。型名はここでは解決しない。
+     * @brief 型名と型引数を保持する。型名はここでは解決しない。
      * @param name 元ソースに書かれた型名。Noneも名前として扱う。
      * @param typeArguments 宣言順の型引数。単純名では空配列。
+     *
      */
     constructor(public name: string, public typeArguments: TypeExpression[] = []) {
         super();
     }
 
-    /** 型引数を親参照の設定と木の走査へ含める。 */
+    /**
+     * @brief 型引数を親参照の設定と木の走査へ含める。
+     * @return 親参照の設定と木の走査に使う直接の子ノード一覧。
+     */
     get children(): AbstractSyntaxNode[] {
         return this.typeArguments;
     }
 
-    /** 単純名またはName[T1, T2]を生成し、値の添字式へは変換しない。 */
+    /**
+     * @brief 単純名またはName[T1, T2]を生成し、値の添字式へは変換しない。
+     * @return 型・所有区分・字下げを保って再生成したPythonソース表現。
+     */
     toString(): string {
         if (this._str === undefined) {
             const argumentsText = this.typeArguments.map(argument => argument.toString()).join(", ");
@@ -485,21 +492,28 @@ export class Statement extends AbstractSyntaxNode {
  */
 export class TypedDeclarationStatement extends Statement {
     /**
-     * 名前・注釈・任意の初期値を保持する。初期値を省略しても初期化済みにはしない。
+     * @brief 名前・注釈・任意の初期値を保持する。初期値を省略しても初期化済みにはしない。
      * @param name 宣言する変数またはフィールドの名前。
      * @param annotation 宣言に書かれた型注釈。
      * @param value 初期値の式。省略時は未初期化。
+     *
      */
     constructor(public name: string, public annotation: TypeExpression, public value?: Term) {
         super();
     }
 
-    /** 型注釈と任意の初期値を、元の順に返す。 */
+    /**
+     * @brief 型注釈と任意の初期値を、元の順に返す。
+     * @return 親参照の設定と木の走査に使う直接の子ノード一覧。
+     */
     get children(): AbstractSyntaxNode[] {
         return this.value === undefined ? [this.annotation] : [this.annotation, this.value];
     }
 
-    /** 型引数と初期値の有無を保って宣言を再生成する。 */
+    /**
+     * @brief 型引数と初期値の有無を保って宣言を再生成する。
+     * @return 型・所有区分・字下げを保って再生成したPythonソース表現。
+     */
     toString(): string {
         if (this._str === undefined) {
             const value = this.value === undefined ? "" : ` = ${this.value}`;
@@ -623,18 +637,30 @@ export class BlockStatement extends Statement {
 
 /** formal専用の借用with。別名はこのブロックでだけ有効とし、一般のwithは扱わない。 */
 export class FormalBorrowWithStatement extends Statement {
-    /** 対象は一度だけ評価し、既存の変数を上書きしない別名へ束縛する。 */
+    /**
+     * @brief 対象は一度だけ評価し、既存の変数を上書きしない別名へ束縛する。
+     * @param kind sharedなら読取り借用、mutableなら排他的可変借用。
+     * @param source 一度だけ評価する借用対象の式。
+     * @param binding 借用withのブロック内でだけ有効な別名。
+     * @param block 借用と別名が有効な文列。
+     */
     constructor(public readonly kind: "shared" | "mutable", public readonly source: Term,
         public readonly binding: RefVar, public readonly block: BlockStatement) {
         super();
     }
 
-    /** 親参照・元位置・宣言収集に対象と本体を含める。 */
+    /**
+     * @brief 親参照・元位置・宣言収集に対象と本体を含める。
+     * @return 親参照の設定と木の走査に使う直接の子ノード一覧。
+     */
     get children(): AbstractSyntaxNode[] {
         return [this.source, this.binding, this.block];
     }
 
-    /** 借用の種別と本体の字下げを保存する。 */
+    /**
+     * @brief 借用の種別と本体の字下げを保存する。
+     * @return 型・所有区分・字下げを保って再生成したPythonソース表現。
+     */
     toString(): string {
         return this._str ??= `with ${this.kind === "shared" ? "borrow" : "borrow_mut"}(${this.source}) as ${this.binding}:\n${formatSuite(this.block)}`;
     }
@@ -915,9 +941,10 @@ export class Module extends Domain {
     source: string | undefined;
 
     /**
-     * 文列と解析プロファイルを保持する。既存の構築方法ではstandardを使う。
+     * @brief 文列と解析プロファイルを保持する。既存の構築方法ではstandardを使う。
      * @param block モジュール直下の文列。
      * @param profile 構文を読み取った言語プロファイル。実行先や実行可能性の保証ではない。
+     *
      */
     constructor(block: BlockStatement, public readonly profile: PythonLanguageProfile = "standard") {
         super(block);

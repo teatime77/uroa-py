@@ -259,7 +259,11 @@ export interface FormalOwnershipAnalysis {
     diagnostics: readonly PythonDiagnostic[];
 }
 
-/** 所有する値とコピー可能な値を区別する。借用を所有コンテナへ隠してもownedにはしない。 */
+/**
+ * @brief 所有する値とコピー可能な値を区別する。借用を所有コンテナへ隠してもownedにはしない。
+ * @param type 検査・分類する型。
+ * @return copy・owned・borrowed・invalidの区分。Optionは内容の区分に従う。
+ */
 export function getFormalValueMode(type: FormalType): FormalValueMode {
     switch (type.kind) {
         case "scalar":
@@ -279,7 +283,12 @@ export function getFormalValueMode(type: FormalType): FormalValueMode {
     }
 }
 
-/** 幅・符号・型引数とクラス宣言の同一性を比較する。暗黙の数値変換はしない。 */
+/**
+ * @brief 幅・符号・型引数とクラス宣言の同一性を比較する。暗黙の数値変換はしない。
+ * @param left 比較する左の型。
+ * @param right 比較する右の型。
+ * @return 種類・幅・符号・型引数・クラス宣言の同一性が一致すればtrue。
+ */
 export function sameFormalType(left: FormalType, right: FormalType): boolean {
     if (left.kind !== right.kind) {
         return false;
@@ -296,7 +305,11 @@ export function sameFormalType(left: FormalType, right: FormalType): boolean {
     return true;
 }
 
-/** 固定幅整数の上下限を、丸めのないBigIntで求める。 */
+/**
+ * @brief 固定幅整数の上下限を、丸めのないBigIntで求める。
+ * @param type 検査・分類する型。
+ * @return BigIntで表した、両端を含む整数の下限と上限。
+ */
 export function getFormalIntegerRange(type: FormalIntegerType): FormalIntegerRange {
     const bits = type.name === "uint8" ? 8n : type.name === "int" || type.name === "uint32" ? 32n : 64n;
     const signed = type.name === "int" || type.name === "int64";
@@ -305,9 +318,14 @@ export function getFormalIntegerRange(type: FormalIntegerType): FormalIntegerRan
 }
 
 /**
- * lexerが受理する10進整数の原文を解析する。単項負号を別に渡し、最小負数も受理する。
+ * @brief lexerが受理する10進整数の原文を解析する。単項負号を別に渡し、最小負数も受理する。
+ * @param text 負号を含まない10進整数リテラルの原文。
+ * @param type 範囲検査に使う整数の幅と符号。
+ * @param negative trueなら原文の整数へ単項負号を適用する。
+ * @return 負号を適用し、対象の整数範囲内であることを検査したBigInt値。
  * @throws {SyntaxError} 整数以外の原文の場合。
  * @throws {RangeError} 対象の整数型の範囲を超える場合。
+ *
  */
 export function parseFormalIntegerLiteral(text: string, type: FormalIntegerType, negative = false): bigint {
     if (!/^[0-9]+$/.test(text)) {
@@ -321,9 +339,19 @@ export function parseFormalIntegerLiteral(text: string, type: FormalIntegerType,
     return value;
 }
 
-/** 型の再帰は宣言の同一性で打ち切り、借用と診断用errorを含む値は複製しない。 */
+/**
+ * @brief 型の再帰は宣言の同一性で打ち切り、借用と診断用errorを含む値は複製しない。
+ * @param type 検査・分類する型。
+ * @param declarations 1-Aで解決した宣言・クラス・関数署名と診断。
+ * @return 所有する部分に借用・errorを含まず、クラスの所有フィールドも複製できればtrue。
+ */
 export function canCloneFormalType(type: FormalType, declarations: FormalDeclarationAnalysis): boolean {
     const visited = new Set<object>();
+    /**
+     * @brief 型の再帰を打ち切りながら、現在の型の所有部分を複製できるかを調べる。
+     * @param current 再帰的に検査する現在の型。
+     * @return 現在の型と所有フィールドを複製できればtrue。
+     */
     const check = (current: FormalType): boolean => {
         if (current.kind === "borrow" || current.kind === "mutBorrow" || current.kind === "error") {
             return false;
@@ -341,11 +369,19 @@ export function canCloneFormalType(type: FormalType, declarations: FormalDeclara
     return check(type);
 }
 
-/** 直接のフィールドとOptionを通る無限サイズの型を拒否する。list・識別子は間接格納として止める。 */
+/**
+ * @brief 直接のフィールドとOptionを通る無限サイズの型を拒否する。list・識別子は間接格納として止める。
+ * @param declarations 1-Aで解決した宣言・クラス・関数署名と診断。
+ * @return 固定フィールドの所有型が無限サイズになる再帰を検出した診断一覧。
+ */
 export function validateFormalOwnedTypes(declarations: FormalDeclarationAnalysis): readonly PythonDiagnostic[] {
     const diagnostics: PythonDiagnostic[] = [];
     const complete = new Set<object>();
     const active = new Set<object>();
+    /**
+     * @brief 固定フィールドとOptionをたどり、無限サイズになる所有型の再帰を診断する。
+     * @param type 検査・分類する型。
+     */
     const visit = (type: FormalType): void => {
         if (type.kind === "option") {
             visit(type.target);
