@@ -11,7 +11,7 @@
 import { Token, TokenSubType, TokenType, lexicalAnalysis } from "./lex.js";
 import {
     AbstractSyntaxNode, App, BlockStatement, CallStatement, ClassDefinition, ConstNum, Fn, KeywordArgument,
-    ForStatement, GlobalStatement, IfStatement, Module, RefVar, ReturnStatement, Statement,
+    FormalBorrowWithStatement, ForStatement, GlobalStatement, IfStatement, Module, RefVar, ReturnStatement, Statement,
     Str, Term, TypeExpression, TypedDeclarationStatement, Variable, WhileStatement, indexOpr, isAssignmentToken
 } from "./syntax.js";
 import type { PythonLanguageProfile } from "./syntax.js";
@@ -233,6 +233,9 @@ export class Parser {
         if (this.isToken("for")) {
             return this.parseFor();
         }
+        if (this.isToken("with")) {
+            return this.readBorrowWith();
+        }
         if (this.isToken("def") || this.isToken("async")) {
             return this.readFn();
         }
@@ -284,6 +287,26 @@ export class Parser {
             return this.readTypedDeclaration();
         }
         return this.at(new CallStatement(this.parseAssignment()), position);
+    }
+
+    /** formalの単一の借用withだけを読む。構文を受理しても借用検査・実行許可にはしない。 */
+    private readBorrowWith(): FormalBorrowWithStatement {
+        const position = this.token.charPos;
+        if (this.profile !== "formal") {
+            this.fail("借用withはformalプロファイル専用です");
+        }
+        this.nextToken("with");
+        const name = this.readName();
+        if (name !== "borrow" && name !== "borrow_mut") {
+            this.fail("withにはborrowまたはborrow_mutを指定してください");
+        }
+        this.nextToken("(");
+        const source = this.LogicalExpression();
+        this.nextToken(")");
+        this.nextToken("as");
+        const binding = this.at(new RefVar(this.readName()), this.tokens[this.tokenPos - 1].charPos);
+        return this.at(new FormalBorrowWithStatement(name === "borrow" ? "shared" : "mutable",
+            source, binding, this.parseBlock()), position);
     }
 
     /** 名前・型・任意の初期値を読み、初期値なしをundefinedとして保持する。formalからだけ呼ぶ。 */

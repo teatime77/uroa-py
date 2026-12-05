@@ -86,6 +86,7 @@ export interface FormalPlace {
  * 借用の生成・ストアの操作・OS APIはここへ含めない。
  */
 export type FormalBuiltinOperation =
+    | "borrow" | "borrow-mut"
     | "move" | "clone" | "replace" | "drop"
     | "convert-number" | "len" | "byte-length"
     | "new-bytes" | "new-list" | "new-option" | "new-string"

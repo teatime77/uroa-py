@@ -1,6 +1,6 @@
 /**
  * @file formal_borrows.h
- * @brief Formalの1-Cで共通VMへ接続する、非所有の借用ビューと同期アクセスの宣言。
+ * @brief Formalの1-Cで共通VMへ接続する、非所有の借用ビューと同期アクセス。
  */
 #pragma once
 #include "formal_values.h"
@@ -16,11 +16,11 @@ namespace FormalValues {
 
     /**
      * @brief 元の所有スロットまたはbytesの一要素を指す、非所有のビュー。
-     * @details 所有者、再借用元、ガードの寿命と競合はformal-stage-1c.d.tsの検査・操作表で保証する。
+     * @details 所有者、再借用元、ガードの寿命と競合はborrow.tsの検査・操作表で保証する。
      * 本体を保持・複製せず、GC・参照カウント・弱参照・別のVMを導入しない。
      * コピーは許さず、複数の読取り借用も明示したbegin/reborrowで個別に開始する。
      * ポインターは信頼されたC++接続だけが扱い、Pythonの値として公開・保存しない。
-     * 現段階は宣言のみ。BytecodeVM::Valueの形式や実行ループへはまだ接続しない。
+     * 実装はformal_values.cppで所有値の保持形式を共用する。Valueの形式・実行ループへの接続は後段。
      */
     class BorrowView {
         public:
@@ -50,12 +50,12 @@ namespace FormalValues {
     };
 
     /**
-     * @brief 検査済みの借用を、1-BのOperationsへ同期的に接続する操作の宣言。
+     * @brief 検査済みの借用を、1-BのOperationsへ同期的に接続する操作。
      * @details 競合・親の停止・ガード寿命はコンパイラーが検査し、別の実行時借用表は作らない。
      * 対象と全てのビューはvaluesと同じVMに属し、ownerのdrop/stopや配置変更前に借用を終了する。
      * resultには未開始・終了済みのビューを渡し、親と同じビューを出力に使わない。
      * falseの場合は入力・出力を変更せずErrorを設定し、trueの場合はError::Noneを設定する。
-     * 実装時にOperationsの型・境界・容量検査を再利用し、OSロック・ストア解決は追加しない。
+     * Operationsの型・境界・容量検査を再利用する。OSロック・ストア解決は後続段階。
      */
     class BorrowOperations {
         public:

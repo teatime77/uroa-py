@@ -3,6 +3,7 @@
  * @brief 共通VMが所有するFormal値、検査付き演算、コンテナと単一所有部分木の解放。
  */
 #include "formal_values.h"
+#include "formal_borrows.h"
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -1515,6 +1516,192 @@ namespace FormalValues {
             const size_t position = order == ByteOrder::LittleEndian ? index : count - index - 1;
             output->data[offset + position] = uint8_t(raw >> (index * 8));
         }
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc BorrowView::BorrowView
+     */
+    BorrowView::BorrowView() : kind_(BorrowKind::Shared), value_(nullptr), byte_(nullptr) {
+    }
+
+    /**
+     * @copydoc BorrowOperations::BorrowOperations
+     */
+    BorrowOperations::BorrowOperations(Operations &values) : values_(values) {
+    }
+
+    /**
+     * @copydoc BorrowOperations::beginBorrow
+     */
+    bool BorrowOperations::beginBorrow(Value &source, BorrowKind requested, BorrowView &result, Error &error) {
+        if (result.value_ || result.byte_) {
+            return fail(error, Error::Ownership);
+        }
+        if (source.type == Tag::Moved || source.type == Tag::Uninitialized) {
+            return fail(error, source.type == Tag::Moved ? Error::Moved : Error::Uninitialized);
+        }
+        Kind type;
+        if (!kind(source, type)) {
+            return fail(error, Error::Type);
+        }
+        if (source.type == Tag::FormalOwned && source.owned->vm != &values_.vm_) {
+            return fail(error, Error::Ownership);
+        }
+        result.value_ = &source;
+        result.byte_ = nullptr;
+        result.kind_ = requested;
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc BorrowOperations::reborrow
+     */
+    bool BorrowOperations::reborrow(BorrowView &parent, BorrowKind requested, BorrowView &result, Error &error) {
+        if (&parent == &result || result.value_ || result.byte_) {
+            return fail(error, Error::Ownership);
+        }
+        if (!parent.value_ && !parent.byte_) {
+            return fail(error, Error::Uninitialized);
+        }
+        if (requested == BorrowKind::Mutable && parent.kind_ != BorrowKind::Mutable) {
+            return fail(error, Error::Ownership);
+        }
+        result.value_ = parent.value_;
+        result.byte_ = parent.byte_;
+        result.kind_ = requested;
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc BorrowOperations::borrowElement
+     */
+    bool BorrowOperations::borrowElement(BorrowView &parent, int64_t index, BorrowKind requested,
+        BorrowView &result, Error &error) {
+        if (&parent == &result || result.value_ || result.byte_) {
+            return fail(error, Error::Ownership);
+        }
+        if (requested == BorrowKind::Mutable && parent.kind_ != BorrowKind::Mutable) {
+            return fail(error, Error::Ownership);
+        }
+        if (!parent.value_ || parent.value_->type != Tag::FormalOwned) {
+            return fail(error, Error::Type);
+        }
+        Body *container = parent.value_->owned;
+        const Kind type = container->type.kind;
+        if (type != Kind::Object && type != Kind::List && type != Kind::Bytes && type != Kind::Option) {
+            return fail(error, Error::Type);
+        }
+        if (type == Kind::Option && container->length == 0) {
+            return fail(error, Error::EmptyOption);
+        }
+        if (index < 0 && (type == Kind::List || type == Kind::Bytes)
+            && container->length <= size_t(INT64_MAX)) {
+            index += int64_t(container->length);
+        }
+        if (index < 0 || uint64_t(index) >= container->length) {
+            return fail(error, Error::Range);
+        }
+        if (type != Kind::Bytes) {
+            return beginBorrow(container->values[index], requested, result, error);
+        }
+        result.value_ = nullptr;
+        result.byte_ = &container->data[index];
+        result.kind_ = requested;
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc BorrowOperations::endBorrow
+     */
+    void BorrowOperations::endBorrow(BorrowView &view) {
+        view.value_ = nullptr;
+        view.byte_ = nullptr;
+        view.kind_ = BorrowKind::Shared;
+    }
+
+    /**
+     * @copydoc BorrowOperations::copy
+     */
+    bool BorrowOperations::copy(const BorrowView &source, Value &result, Error &error) {
+        if (source.byte_) {
+            return values_.makeUnsigned(Type{Kind::Uint8, nullptr, 0}, *source.byte_, result, error);
+        }
+        if (!source.value_) {
+            return fail(error, Error::Uninitialized);
+        }
+        return values_.copy(*source.value_, result, error);
+    }
+
+    /**
+     * @copydoc BorrowOperations::clone
+     */
+    bool BorrowOperations::clone(const BorrowView &source, Value &result, Error &error) {
+        if (source.byte_) {
+            return values_.makeUnsigned(Type{Kind::Uint8, nullptr, 0}, *source.byte_, result, error);
+        }
+        if (!source.value_) {
+            return fail(error, Error::Uninitialized);
+        }
+        return values_.clone(*source.value_, result, error);
+    }
+
+    /**
+     * @copydoc BorrowOperations::replace
+     */
+    bool BorrowOperations::replace(BorrowView &destination, Value &replacement, Value &previous, Error &error) {
+        if (destination.kind_ != BorrowKind::Mutable) {
+            return fail(error, Error::Ownership);
+        }
+        if (destination.value_) {
+            return values_.replace(*destination.value_, replacement, previous, error);
+        }
+        if (!destination.byte_) {
+            return fail(error, Error::Uninitialized);
+        }
+        if (&replacement == &previous || !empty(previous)) {
+            return fail(error, Error::Ownership);
+        }
+        if (replacement.type != Tag::FormalScalar || replacement.classId != static_cast<uint16_t>(Kind::Uint8)) {
+            return fail(error, Error::Type);
+        }
+        Value old = scalar(Kind::Uint8);
+        old.unsignedInteger = *destination.byte_;
+        *destination.byte_ = uint8_t(replacement.unsignedInteger);
+        replacement = Value{};
+        replacement.type = Tag::Moved;
+        previous = old;
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc BorrowOperations::readValue
+     */
+    bool BorrowOperations::readValue(const BorrowView &source, const Value *&result, Error &error) {
+        if (!source.value_) {
+            return fail(error, source.byte_ ? Error::Type : Error::Uninitialized);
+        }
+        result = source.value_;
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc BorrowOperations::writeValue
+     */
+    bool BorrowOperations::writeValue(BorrowView &destination, Value *&result, Error &error) {
+        if (destination.kind_ != BorrowKind::Mutable) {
+            return fail(error, Error::Ownership);
+        }
+        if (!destination.value_) {
+            return fail(error, destination.byte_ ? Error::Type : Error::Uninitialized);
+        }
+        result = destination.value_;
         error = Error::None;
         return true;
     }

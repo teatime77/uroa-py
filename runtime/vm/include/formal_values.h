@@ -469,6 +469,7 @@ namespace FormalValues {
             const BytecodeVM::Value &value, Error &error);
 
         private:
+        friend class BorrowOperations;
         BytecodeVM &vm_; ///< 本体とスロットを所有する既存の共通VM。Operationsは所有しない。
     };
 }

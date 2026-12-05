@@ -45,7 +45,7 @@ function sameFlow(left: FormalFlowState, right: FormalFlowState): boolean {
 }
 
 /**
- * 所有する根と一時値を追跡する。借用引数の本体は所有せず、競合・寿命の証明は1-Cに残す。
+ * 所有する根と一時値を追跡する。借用引数の本体は所有せず、1-Cのborrow.tsが同じフローで競合・寿命を検査する。
  * 入出力は型付きASTの評価順に対応する。組込みの内部のallocate等はその呼出しの所有効果であり、
  * 後段は同じ確保を二度実行しない。ここから既存のバイトコード生成器へは接続しない。
  */
@@ -54,11 +54,11 @@ export class FormalOwnershipChecker {
     private readonly diagnostics: PythonDiagnostic[];
     /** 各ノードの直前・正常終了後の状態。 */
     private readonly before = new Map<AbstractSyntaxNode, FormalFlowState>();
-    private readonly after = new Map<AbstractSyntaxNode, FormalFlowState>();
+    protected readonly after = new Map<AbstractSyntaxNode, FormalFlowState>();
     /** 所有効果と正常・異常終了時の解放。 */
     private readonly operations = new Map<AbstractSyntaxNode, FormalMemoryOperation[]>();
     private readonly normalCleanup = new Map<AbstractSyntaxNode, readonly FormalMemoryOperation[]>();
-    private readonly errorCleanup = new Map<AbstractSyntaxNode, readonly FormalMemoryOperation[]>();
+    protected readonly errorCleanup = new Map<AbstractSyntaxNode, readonly FormalMemoryOperation[]>();
     /** ループのbreak/continueの経路。 */
     private readonly loops: { breaks: Flow[]; continues: Flow[] }[] = [];
     /** 現在の関数。 */
@@ -68,7 +68,7 @@ export class FormalOwnershipChecker {
     /** 置換で取り出して捨てる古い値。元の代入式のNone型とは区別する。 */
     private readonly discardedRoots = new Map<App, FormalTemporary>();
     /** ループの再解析で操作表を重複生成しない。検査自体は繰り返す。 */
-    private emitEnabled = true;
+    protected emitEnabled = true;
     /** 本体解析の一時値と重ならない追加スロット番号。 */
     private nextTemporaryId: number;
 
@@ -76,6 +76,49 @@ export class FormalOwnershipChecker {
     constructor(private readonly body: FormalBodyAnalysis) {
         this.diagnostics = [...body.diagnostics];
         this.nextTemporaryId = body.temporaries.size;
+    }
+
+    /** 1-Cは所有状態のコピーと同時に借用状態もコピーする。 */
+    protected copyFlow(state: FormalFlowState): Flow {
+        return copyFlow(state);
+    }
+
+    /** 反復の収束判定。1-Cでは借用の状態も含める。 */
+    protected flowsEqual(left: FormalFlowState, right: FormalFlowState): boolean {
+        return sameFlow(left, right);
+    }
+
+    /** 1-Cの借用仮引数を関数の入口で有効にする。1-Bには追加状態がない。 */
+    protected enterScope(_scope: Fn | Module, _state: Flow): void {
+    }
+
+    /** 内側のwithを抜けるbreak/continueの借用終了を1-Cで記録する。 */
+    protected jump(_node: Statement, _state: Flow): void {
+    }
+
+    /** 1-Cのwithが借りている一時所有者は、その借用終了まで保持する。 */
+    protected keepTemporary(_root: FormalVariable | FormalTemporary, _state: FormalFlowState): boolean {
+        return false;
+    }
+
+    /** 短絡評価の合流を元の状態へ反映する。1-Cでは借用集合も同時に移す。 */
+    protected overwriteFlow(state: Flow, merged: FormalFlowState): void {
+        state.clear();
+        for (const [root, value] of merged) {
+            state.set(root, value);
+        }
+    }
+
+    /** 1-Cはコンテナを評価した後、添字の評価中にその配置を保つ。 */
+    protected beforeIndex(_node: App, _state: Flow): void {
+    }
+
+    /** 添字の評価を終え、格納先を読む前に短い借用を終了する。 */
+    protected afterIndex(_node: App, _state: Flow): void {
+    }
+
+    /** 複合代入でRHSの評価中だけ保持した格納先の借用を終了する。 */
+    protected beforeStore(_node: App, _state: Flow): void {
     }
 
     /** 所有権・初期化を検査する。診断なしでも借用検査・実行接続は未完了。 */
@@ -104,14 +147,14 @@ export class FormalOwnershipChecker {
     }
 
     /** 同じ反復で同じ問題を何度も報告しない。 */
-    private fail(node: AbstractSyntaxNode, message: string): void {
+    protected fail(node: AbstractSyntaxNode, message: string): void {
         if (!this.diagnostics.some(diagnostic => diagnostic.node === node && diagnostic.message === message)) {
             this.diagnostics.push({ node, charPos: node.charPos, message });
         }
     }
 
     /** 初期化済みの型の状態。構築中のselfだけは空のフィールド集合から開始する。 */
-    private available(type: FormalType, constructing = false): FormalValueState {
+    protected available(type: FormalType, constructing = false): FormalValueState {
         const target = type.kind === "borrow" || type.kind === "mutBorrow" ? type.target : type;
         return { availability: "available", option: "unknown", initializedFields: new Set(!constructing && target.kind === "class"
             ? this.body.declarations.classes.get(target.declaration.name)?.fields.keys() ?? [] : []) };
@@ -126,6 +169,7 @@ export class FormalOwnershipChecker {
             state.set(variable, parameter ? this.available(variable.type, constructing)
                 : { availability: "uninitialized", option: "unknown", initializedFields: new Set() });
         }
+        this.enterScope(scope, state);
         const result = this.checkBlock(block, state);
         if (result !== undefined) {
             this.checkConstructor(block, result);
@@ -134,7 +178,7 @@ export class FormalOwnershipChecker {
     }
 
     /** 元の全ての到達経路で使用可能な値だけを使用可能に保つ。 */
-    private mergeStates(states: readonly FormalFlowState[]): Flow {
+    protected mergeStates(states: readonly FormalFlowState[]): Flow {
         const result: Flow = new Map();
         const roots = new Set(states.flatMap(state => [...state.keys()]));
         for (const root of roots) {
@@ -150,24 +194,24 @@ export class FormalOwnershipChecker {
     }
 
     /** 順次処理し、return/break/continue後の到達不能な文を所有操作へ変換しない。 */
-    private checkBlock(block: BlockStatement, state: Flow): Flow | undefined {
+    protected checkBlock(block: BlockStatement, state: Flow): Flow | undefined {
         let current: Flow | undefined = state;
         for (const statement of block.statements) {
             if (current === undefined) {
                 break;
             }
-            this.before.set(statement, copyFlow(current));
+            this.before.set(statement, this.copyFlow(current));
             current = this.statement(statement, current);
             if (current !== undefined) {
                 this.releaseTemporaries(statement, current);
-                this.after.set(statement, copyFlow(current));
+                this.after.set(statement, this.copyFlow(current));
             }
         }
         return current;
     }
 
     /** 所有する値だけを逆順に破棄する。未初期化・移動済みは条件付きで除外する。 */
-    private cleanup(node: AbstractSyntaxNode, state: FormalFlowState, normal = false): readonly FormalMemoryOperation[] {
+    protected cleanup(node: AbstractSyntaxNode, state: FormalFlowState, normal = false): readonly FormalMemoryOperation[] {
         const result: FormalMemoryOperation[] = [];
         for (const [root] of [...state].reverse()) {
             if (!needsDrop(root.type)) {
@@ -183,11 +227,12 @@ export class FormalOwnershipChecker {
     }
 
     /** 完全な式を評価し終えたら、変数へ移していない所有一時値を解放する。 */
-    private releaseTemporaries(node: AbstractSyntaxNode, state: Flow): void {
+    protected releaseTemporaries(node: AbstractSyntaxNode, state: Flow): void {
         const operations = this.normalCleanup.get(node) ?? [];
         const added: FormalMemoryOperation[] = [];
         for (const [root, value] of [...state].reverse()) {
             if ("expression" in root && ![...this.returnRoots.values()].includes(root)
+                && !this.keepTemporary(root, state)
                 && needsDrop(root.type) && value.availability !== "moved" && value.availability !== "uninitialized") {
                 added.push({ node, kind: "drop", input: { root, path: [], type: root.type }, ifAvailable: true });
                 state.set(root, { availability: "moved", option: "unknown", initializedFields: new Set() });
@@ -199,7 +244,7 @@ export class FormalOwnershipChecker {
     }
 
     /** 操作の直前の所有者を記録する。操作失敗時の解放はこの状態を基準にする。 */
-    private emit(operation: FormalMemoryOperation, state: FormalFlowState): void {
+    protected emit(operation: FormalMemoryOperation, state: FormalFlowState): void {
         if (this.emitEnabled) {
             const operations = this.operations.get(operation.node) ?? [];
             operations.push(operation);
@@ -209,7 +254,7 @@ export class FormalOwnershipChecker {
     }
 
     /** フィールドを使う前に、そのフィールドが構築済みかも検査する。 */
-    private read(place: FormalPlace, node: AbstractSyntaxNode, state: FormalFlowState, writing = false): void {
+    protected read(place: FormalPlace, node: AbstractSyntaxNode, state: FormalFlowState, writing = false): void {
         const value = state.get(place.root);
         if (value?.availability !== "available") {
             this.fail(node, "未初期化・移動済み、または一部経路で使用不可の値です");
@@ -273,7 +318,7 @@ export class FormalOwnershipChecker {
     }
 
     /** フィールドのアドレス評価では本体全体を外へ渡したことにしない。 */
-    private address(term: Term, state: Flow, writing = false): FormalPlace | undefined {
+    protected address(term: Term, state: Flow, writing = false): FormalPlace | undefined {
         const place = this.body.places.get(term);
         if (term instanceof App && (term.fncName === "." || term.fncName === indexOpr)) {
             const base = term.args[0];
@@ -284,7 +329,9 @@ export class FormalOwnershipChecker {
                 this.evaluate(base, state);
             }
             if (term.fncName === indexOpr) {
+                this.beforeIndex(term, state);
                 this.evaluate(term.args[1], state);
+                this.afterIndex(term, state);
             }
         }
         if (place !== undefined) {
@@ -294,7 +341,7 @@ export class FormalOwnershipChecker {
     }
 
     /** 評価した式を所有する一時スロット。 */
-    private temporary(term: Term): FormalPlace {
+    protected temporary(term: Term): FormalPlace {
         const root = this.body.temporaries.get(term)!;
         return { root, path: [], type: root.type };
     }
@@ -354,8 +401,8 @@ export class FormalOwnershipChecker {
     }
 
     /** 式をソース順に評価し、根を共有しない形で所有効果を記録する。 */
-    private evaluate(term: Term, state: Flow): void {
-        this.before.set(term, copyFlow(state));
+    protected evaluate(term: Term, state: Flow): void {
+        this.before.set(term, this.copyFlow(state));
         const output = this.temporary(term);
         if (term instanceof RefVar) {
             const place = this.body.places.get(term);
@@ -368,15 +415,12 @@ export class FormalOwnershipChecker {
         }
         else if (term instanceof App && (term.fncName === "and" || term.fncName === "or")) {
             this.evaluate(term.args[0], state);
-            const skipped = copyFlow(state);
-            const evaluated = copyFlow(state);
+            const skipped = this.copyFlow(state);
+            const evaluated = this.copyFlow(state);
             this.refine(term.args[0], term.fncName === "and", evaluated);
             this.evaluate(term.args[1], evaluated);
             const merged = this.mergeStates([skipped, evaluated]);
-            state.clear();
-            for (const [root, value] of merged) {
-                state.set(root, value);
-            }
+            this.overwriteFlow(state, merged);
         }
         else if (term instanceof App && this.body.calls.has(term)) {
             this.call(term, state);
@@ -398,11 +442,11 @@ export class FormalOwnershipChecker {
         if (term instanceof RefVar && term.name === "None" && output.type.kind === "option") {
             state.set(output.root, { ...this.available(output.type), option: "none" });
         }
-        this.after.set(term, copyFlow(state));
+        this.after.set(term, this.copyFlow(state));
     }
 
     /** 組込みと関数の入力を評価し、所有値の移転・Optionの無効化を扱う。 */
-    private call(app: App, state: Flow): void {
+    protected call(app: App, state: Flow): void {
         const call = this.body.calls.get(app)!;
         const output = this.temporary(app);
         const member = app.fncName === "()" && app.args[0] instanceof App && app.args[0].fncName === "." ? app.args[0] : undefined;
@@ -418,6 +462,15 @@ export class FormalOwnershipChecker {
         }
         if (call.kind === "builtin") {
             const operation = call.operation;
+            if (operation === "borrow" || operation === "borrow-mut") {
+                // 所有権を移さず、対象を評価する。開始・終了と競合の検査は1-Cが同じ位置で行う。
+                const place = this.address(args[0], state);
+                if (place === undefined) {
+                    this.evaluate(args[0], state);
+                }
+                state.set(output.root, this.available(output.type));
+                return;
+            }
             if (operation === "move" || operation === "clone" || operation === "drop") {
                 const source = this.address(args[0], state) ?? this.temporary(args[0]);
                 if (!this.body.places.has(args[0])) {
@@ -580,7 +633,7 @@ export class FormalOwnershipChecker {
     }
 
     /** 分岐・反復・脱出を処理する。 */
-    private statement(statement: Statement, state: Flow): Flow | undefined {
+    protected statement(statement: Statement, state: Flow): Flow | undefined {
         if (statement instanceof TypedDeclarationStatement) {
             if (statement.value !== undefined) {
                 const variable = [...state.keys()].find(root => "declaration" in root && root.declaration === statement)!;
@@ -599,6 +652,11 @@ export class FormalOwnershipChecker {
                 }
                 const temporary = this.temporary(value);
                 this.consume(value, temporary, state);
+                if (this.emitEnabled) {
+                    // 複合代入の数値演算・格納にも失敗経路を用意し、RHSの一時所有値を保持する。
+                    this.errorCleanup.set(app, this.cleanup(app, state));
+                }
+                this.beforeStore(app, state);
                 if (app.fncName === "=" && target.path.length !== 0) {
                     this.address(app.args[0], state, true);
                 }
@@ -661,8 +719,8 @@ export class FormalOwnershipChecker {
         else if (statement instanceof IfStatement) {
             this.evaluate(statement.condition, state);
             this.releaseTemporaries(statement.condition, state);
-            const thenState = copyFlow(state);
-            const elseState = copyFlow(state);
+            const thenState = this.copyFlow(state);
+            const elseState = this.copyFlow(state);
             this.refine(statement.condition, true, thenState);
             this.refine(statement.condition, false, elseState);
             const thenResult = this.checkBlock(statement.ifBlock, thenState);
@@ -672,15 +730,15 @@ export class FormalOwnershipChecker {
             return continuing.length === 0 ? undefined : this.mergeStates(continuing);
         }
         else if (statement instanceof WhileStatement) {
-            const entry = copyFlow(state);
-            let header = copyFlow(state);
+            const entry = this.copyFlow(state);
+            let header = this.copyFlow(state);
             const emitting = this.emitEnabled;
             const exits: Flow[] = [];
             while (true) {
-                const iteration = copyFlow(header);
+                const iteration = this.copyFlow(header);
                 this.evaluate(statement.condition, iteration);
                 this.releaseTemporaries(statement.condition, iteration);
-                const stopped = copyFlow(iteration);
+                const stopped = this.copyFlow(iteration);
                 this.refine(statement.condition, false, stopped);
                 exits.push(stopped);
                 this.refine(statement.condition, true, iteration);
@@ -690,7 +748,7 @@ export class FormalOwnershipChecker {
                 this.loops.pop();
                 exits.push(...loop.breaks);
                 const next = this.mergeStates([entry, ...loop.continues, ...(end === undefined ? [] : [end])]);
-                if (sameFlow(next, header)) {
+                if (this.flowsEqual(next, header)) {
                     break;
                 }
                 header = next;
@@ -700,9 +758,10 @@ export class FormalOwnershipChecker {
             return this.mergeStates(exits);
         }
         else if (statement.keyword === "break" || statement.keyword === "continue") {
+            this.jump(statement, state);
             const loop = this.loops[this.loops.length - 1];
             if (loop !== undefined) {
-                (statement.keyword === "break" ? loop.breaks : loop.continues).push(copyFlow(state));
+                (statement.keyword === "break" ? loop.breaks : loop.continues).push(this.copyFlow(state));
             }
             return undefined;
         }

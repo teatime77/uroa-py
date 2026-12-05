@@ -1,7 +1,7 @@
 /**
- * Formal向けPythonの1-A/1-B（構文・署名・本体の型・所有権解析）の公開入口。
+ * Formal向けPythonの1-A〜1-C（構文・署名・本体の型・所有権・借用解析）の公開入口。
  * 構文・宣言はsyntax/parser/formal-semantic、本体と所有権はformal-body/ownershipに置く。
- * 借用検査と実行・コード生成は提供しない。
+ * 借用の寿命・競合はborrow、関連型はborrow-typesに置く。実行・コード生成は提供しない。
  */
 export {
     TypeExpression, TypedDeclarationStatement, Variable, Fn, Domain, Module
@@ -18,3 +18,8 @@ export type {
 } from "./formal-semantic.js";
 export { analyzeFormalBodies, FormalBodyAnalyzer } from "./formal-body.js";
 export { analyzeFormalStage1B, analyzeFormalOwnership, FormalOwnershipChecker } from "./ownership.js";
+export { FormalBorrowWithStatement } from "./syntax.js";
+export {
+    FormalBorrowBodyAnalyzer, FormalBorrowChecker, analyzeFormalBorrowBodies, analyzeFormalBorrows, analyzeFormalStage1C
+} from "./borrow.js";
+export type { FormalBorrowAnalysis, FormalBorrowBodyAnalysis } from "./borrow-types.js";

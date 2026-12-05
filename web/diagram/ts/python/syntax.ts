@@ -621,6 +621,25 @@ export class BlockStatement extends Statement {
     }
 }
 
+/** formal専用の借用with。別名はこのブロックでだけ有効とし、一般のwithは扱わない。 */
+export class FormalBorrowWithStatement extends Statement {
+    /** 対象は一度だけ評価し、既存の変数を上書きしない別名へ束縛する。 */
+    constructor(public readonly kind: "shared" | "mutable", public readonly source: Term,
+        public readonly binding: RefVar, public readonly block: BlockStatement) {
+        super();
+    }
+
+    /** 親参照・元位置・宣言収集に対象と本体を含める。 */
+    get children(): AbstractSyntaxNode[] {
+        return [this.source, this.binding, this.block];
+    }
+
+    /** 借用の種別と本体の字下げを保存する。 */
+    toString(): string {
+        return this._str ??= `with ${this.kind === "shared" ? "borrow" : "borrow_mut"}(${this.source}) as ${this.binding}:\n${formatSuite(this.block)}`;
+    }
+}
+
 /**
  * 条件式とif・elif・elseの文列を持つ分岐文。
  */

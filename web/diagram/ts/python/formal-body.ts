@@ -1,7 +1,7 @@
 /** formalの1-Bの名前・式・文の型を解析し、所有権検査へ渡す格納先と一時値を作る。 */
 import {
     AbstractSyntaxNode, App, BlockStatement, CallStatement, ConstNum, Fn, IfStatement, KeywordArgument,
-    Module, RefVar, ReturnStatement, Statement, Str, Term, TypedDeclarationStatement, WhileStatement, indexOpr
+    FormalBorrowWithStatement, Module, RefVar, ReturnStatement, Statement, Str, Term, TypedDeclarationStatement, WhileStatement, indexOpr
 } from "./syntax.js";
 import type { PythonDiagnostic } from "./semantic.js";
 import type { FormalDeclarationAnalysis, FormalFunctionSignature, FormalType } from "./formal-semantic.js";
@@ -23,7 +23,7 @@ const noneType: FormalType = { kind: "none" };
 const builtinNames = new Set([
     "move", "clone", "replace", "drop", "some", "len", "byte_length", "copy_bytes", "read_integer", "write_integer",
     "bool", "int", "int64", "uint8", "uint32", "uint64", "float", "float64", "str", "bytes", "list", "Option",
-    "Borrow", "MutBorrow", "WeakRef", "ObjectID", "True", "False", "None"
+    "Borrow", "MutBorrow", "WeakRef", "ObjectID", "True", "False", "None", "borrow", "borrow_mut"
 ]);
 
 /** 借用先の型を読む。借用寿命・競合の証明は1-Cの責任。 */
@@ -42,6 +42,9 @@ function fallsThrough(block: BlockStatement): boolean {
         if (statement instanceof ReturnStatement) {
             return false;
         }
+        if (statement instanceof FormalBorrowWithStatement && !fallsThrough(statement.block)) {
+            return false;
+        }
         if (statement instanceof IfStatement && !fallsThrough(statement.ifBlock)) {
             const alternative = statement.elseIf === undefined ? statement.elseBlock : new BlockStatement([statement.elseIf]);
             if (alternative !== undefined && !fallsThrough(alternative)) {
@@ -55,7 +58,8 @@ function fallsThrough(block: BlockStatement): boolean {
 /**
  * 1-Aの署名から本体を検査する。list()/Option()は型付き代入等の文脈から要素型を得る。
  * some(x)、move/clone/replace/drop、コンテナのメソッドは静的な組込み操作で、別名化はしない。
- * 借用の生成、例外構文、ストアとコード生成はまだ扱わない。
+ * 1-Cから呼ぶ場合だけ借用式とwithを型解決する。寿命と競合はborrow.tsで検査する。
+ * 例外構文、ストアとコード生成はまだ扱わない。
  */
 export class FormalBodyAnalyzer {
     /** スコープごとの変数。 */
@@ -78,7 +82,7 @@ export class FormalBodyAnalyzer {
     private readonly signatures = new Map<Fn, FormalFunctionSignature>();
 
     /** 元の木と前段の診断を保持する。 */
-    constructor(private readonly declarations: FormalDeclarationAnalysis) {
+    constructor(private readonly declarations: FormalDeclarationAnalysis, private readonly borrowEnabled = false) {
         this.diagnostics = [...declarations.diagnostics, ...validateFormalOwnedTypes(declarations)];
     }
 
@@ -162,11 +166,32 @@ export class FormalBodyAnalyzer {
 
     /** 型付き宣言・代入・制御文の型を検査する。 */
     private statement(statement: Statement, scope: Fn | Module): void {
-        if (statement instanceof TypedDeclarationStatement) {
+        if (statement instanceof FormalBorrowWithStatement) {
+            if (!this.borrowEnabled) {
+                this.fail(statement, "借用withは1-Cの解析入口を使用してください");
+                return;
+            }
+            const input = this.expression(statement.source, scope);
+            const type: FormalType = { kind: statement.kind === "shared" ? "borrow" : "mutBorrow", target: targetType(input) };
+            const variables = this.variables.get(scope)!;
+            if (variables.has(statement.binding.name) || builtinNames.has(statement.binding.name)) {
+                this.fail(statement.binding, "借用の別名は既存名・組込み名と重ねられません");
+            }
+            const variable = { name: statement.binding.name, type, declaration: statement.binding, scope };
+            variables.set(variable.name, variable);
+            this.references.set(statement.binding, variable);
+            this.remember(statement.binding, type);
+            this.places.set(statement.binding, { root: variable, path: [], type: type.target });
+            this.block(statement.block, scope);
+        }
+        else if (statement instanceof TypedDeclarationStatement) {
             if (builtinNames.has(statement.name)) {
                 this.fail(statement, "組込み操作の名前は変数に使えません");
             }
             const type = this.declarations.declarations.get(statement) ?? errorType;
+            if (getFormalValueMode(type) === "borrowed") {
+                this.fail(statement, "局所借用は型付き変数への保存ではなくwithで束縛してください");
+            }
             const variables = this.variables.get(scope)!;
             if (variables.has(statement.name)) {
                 this.fail(statement, "変数の型は最初の宣言・代入で一度だけ決めてください");
@@ -291,11 +316,12 @@ export class FormalBodyAnalyzer {
             }
             else if (["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^", "~", "not", "and", "or", "<compare>"].includes(term.fncName)) {
                 const inferred = term.args.find(argument => argument instanceof RefVar && this.variables.get(scope)?.has(argument.name));
-                const context = (inferred instanceof RefVar ? this.variables.get(scope)?.get(inferred.name)?.type : undefined)
+                const known = inferred instanceof RefVar ? this.variables.get(scope)?.get(inferred.name)?.type : undefined;
+                const context = (known === undefined ? undefined : targetType(known))
                     ?? (expected !== undefined && numeric(expected) ? expected : undefined);
                 const identity = term.fncName === "<compare>" && term.comparisonOperators.some(operator => operator === "is" || operator === "is not");
-                const argumentsTypes = term.args.map(argument => this.expression(argument, scope,
-                    identity && argument instanceof RefVar && argument.name === "None" ? undefined : context));
+                const argumentsTypes = term.args.map(argument => targetType(this.expression(argument, scope,
+                    identity && argument instanceof RefVar && argument.name === "None" ? undefined : context)));
                 const first = argumentsTypes[0] ?? errorType;
                 for (const argument of argumentsTypes.slice(1)) {
                     if (!identity) {
@@ -455,9 +481,25 @@ export class FormalBodyAnalyzer {
         };
         let operation: FormalBuiltinOperation;
         let type: FormalType = errorType;
-        if (member === undefined && ["move", "clone", "drop"].includes(name)) {
+        if (member === undefined && ["borrow", "borrow_mut"].includes(name) && this.borrowEnabled) {
+            count(1);
+            const input = argument(0);
+            type = { kind: name === "borrow" ? "borrow" : "mutBorrow", target: targetType(input) };
+            if (name === "borrow_mut" && input.kind === "borrow") {
+                this.fail(app, "BorrowをMutBorrowへ昇格できません");
+            }
+            operation = name === "borrow" ? "borrow" : "borrow-mut";
+        }
+        else if (member === undefined && ["move", "clone", "drop"].includes(name)) {
             count(1);
             type = argument(0, expected);
+            if (name === "clone" && this.borrowEnabled && (type.kind === "borrow" || type.kind === "mutBorrow")) {
+                type = type.target;
+                const place = this.places.get(args[0]);
+                if (place !== undefined) {
+                    this.places.set(args[0], { ...place, type });
+                }
+            }
             operation = name as "move" | "clone" | "drop";
             if (name === "drop") {
                 type = noneType;
@@ -466,6 +508,13 @@ export class FormalBodyAnalyzer {
         else if (member === undefined && name === "replace") {
             count(2);
             type = argument(0);
+            if (this.borrowEnabled && type.kind === "mutBorrow") {
+                type = type.target;
+                const place = this.places.get(args[0]);
+                if (place !== undefined) {
+                    this.places.set(args[0], { ...place, type });
+                }
+            }
             const target = this.places.get(args[0]);
             if (target === undefined || target.root.type.kind === "borrow" || getFormalValueMode(target.type) === "borrowed") {
                 this.fail(app, "replaceの対象には更新可能な変数・フィールド・要素が必要です");
@@ -543,8 +592,8 @@ export class FormalBodyAnalyzer {
         }
         else if (member === undefined && name === "copy_bytes") {
             count(5);
-            this.compatible(argument(0), { kind: "bytes" }, app);
-            this.compatible(argument(2), { kind: "bytes" }, app);
+            this.compatible(targetType(argument(0)), { kind: "bytes" }, app);
+            this.compatible(targetType(argument(2)), { kind: "bytes" }, app);
             for (const index of [1, 3, 4]) {
                 this.compatible(argument(index, intType), intType, app);
             }
@@ -554,7 +603,7 @@ export class FormalBodyAnalyzer {
         else if (member === undefined && ["read_integer", "write_integer"].includes(name)) {
             const writing = name === "write_integer";
             count(writing ? 5 : 4);
-            this.compatible(argument(0), { kind: "bytes" }, app);
+            this.compatible(targetType(argument(0)), { kind: "bytes" }, app);
             this.compatible(argument(1, intType), intType, app);
             const typeName = args[2] instanceof RefVar ? args[2].name : "";
             const valid = ["int", "int64", "uint8", "uint32", "uint64"].includes(typeName);
