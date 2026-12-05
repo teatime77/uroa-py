@@ -1,24 +1,24 @@
-/** serverの1-Bの名前・式・文の型を解析し、所有権検査へ渡す格納先と一時値を作る。 */
+/** formalの1-Bの名前・式・文の型を解析し、所有権検査へ渡す格納先と一時値を作る。 */
 import {
     AbstractSyntaxNode, App, BlockStatement, CallStatement, ConstNum, Fn, IfStatement, KeywordArgument,
     Module, RefVar, ReturnStatement, Statement, Str, Term, TypedDeclarationStatement, WhileStatement, indexOpr
 } from "./syntax.js";
 import type { PythonDiagnostic } from "./semantic.js";
-import type { ServerDeclarationAnalysis, ServerFunctionSignature, ServerType } from "./server-semantic.js";
-import { getServerValueMode, parseServerIntegerLiteral, sameServerType, validateServerOwnedTypes } from "./server-types.js";
+import type { FormalDeclarationAnalysis, FormalFunctionSignature, FormalType } from "./formal-semantic.js";
+import { getFormalValueMode, parseFormalIntegerLiteral, sameFormalType, validateFormalOwnedTypes } from "./formal-types.js";
 import type {
-    ServerBodyAnalysis, ServerBuiltinOperation, ServerIntegerType, ServerPlace, ServerResolvedCall,
-    ServerTemporary, ServerVariable
-} from "./server-types.js";
+    FormalBodyAnalysis, FormalBuiltinOperation, FormalIntegerType, FormalPlace, FormalResolvedCall,
+    FormalTemporary, FormalVariable
+} from "./formal-types.js";
 
 /** 診断回復用の型。 */
-const errorType: ServerType = { kind: "error" };
+const errorType: FormalType = { kind: "error" };
 /** 条件・比較で使う型。 */
-const boolType: ServerType = { kind: "scalar", name: "bool" };
+const boolType: FormalType = { kind: "scalar", name: "bool" };
 /** 長さと注釈のない整数の型。 */
-const intType: ServerIntegerType = { kind: "scalar", name: "int" };
+const intType: FormalIntegerType = { kind: "scalar", name: "int" };
 /** 値なしreturnの型。 */
-const noneType: ServerType = { kind: "none" };
+const noneType: FormalType = { kind: "none" };
 /** 型名とは別に、値として隠蔽できない組込み操作名。 */
 const builtinNames = new Set([
     "move", "clone", "replace", "drop", "some", "len", "byte_length", "copy_bytes", "read_integer", "write_integer",
@@ -27,12 +27,12 @@ const builtinNames = new Set([
 ]);
 
 /** 借用先の型を読む。借用寿命・競合の証明は1-Cの責任。 */
-function targetType(type: ServerType): ServerType {
+function targetType(type: FormalType): FormalType {
     return type.kind === "borrow" || type.kind === "mutBorrow" ? type.target : type;
 }
 
 /** boolを数値へ混ぜない。 */
-function numeric(type: ServerType): boolean {
+function numeric(type: FormalType): boolean {
     return type.kind === "scalar" && type.name !== "bool";
 }
 
@@ -57,33 +57,33 @@ function fallsThrough(block: BlockStatement): boolean {
  * some(x)、move/clone/replace/drop、コンテナのメソッドは静的な組込み操作で、別名化はしない。
  * 借用の生成、例外構文、ストアとコード生成はまだ扱わない。
  */
-export class ServerBodyAnalyzer {
+export class FormalBodyAnalyzer {
     /** スコープごとの変数。 */
-    private readonly variables = new Map<Fn | Module, Map<string, ServerVariable>>();
+    private readonly variables = new Map<Fn | Module, Map<string, FormalVariable>>();
     /** 変数を指す名前。 */
-    private readonly references = new Map<RefVar, ServerVariable>();
+    private readonly references = new Map<RefVar, FormalVariable>();
     /** 式の型。 */
-    private readonly types = new Map<Term, ServerType>();
+    private readonly types = new Map<Term, FormalType>();
     /** 丸めない整数定数。 */
     private readonly integerLiterals = new Map<Term, bigint>();
     /** ソースの一つの式に対応する一時スロット。 */
-    private readonly temporaries = new Map<Term, ServerTemporary>();
+    private readonly temporaries = new Map<Term, FormalTemporary>();
     /** 格納先の解決表。 */
-    private readonly places = new Map<Term, ServerPlace>();
+    private readonly places = new Map<Term, FormalPlace>();
     /** 呼出し先。 */
-    private readonly calls = new Map<App, ServerResolvedCall>();
+    private readonly calls = new Map<App, FormalResolvedCall>();
     /** 前段を含む診断。 */
     private readonly diagnostics: PythonDiagnostic[];
     /** 戻り値の検査で使う署名。 */
-    private readonly signatures = new Map<Fn, ServerFunctionSignature>();
+    private readonly signatures = new Map<Fn, FormalFunctionSignature>();
 
     /** 元の木と前段の診断を保持する。 */
-    constructor(private readonly declarations: ServerDeclarationAnalysis) {
-        this.diagnostics = [...declarations.diagnostics, ...validateServerOwnedTypes(declarations)];
+    constructor(private readonly declarations: FormalDeclarationAnalysis) {
+        this.diagnostics = [...declarations.diagnostics, ...validateFormalOwnedTypes(declarations)];
     }
 
     /** 型・名前・一時値を確定する。エラーのある入力は所有操作へ変換しない。 */
-    analyze(): ServerBodyAnalysis {
+    analyze(): FormalBodyAnalysis {
         const module = this.declarations.module;
         this.variables.set(module, new Map());
         for (const signature of this.declarations.functions.values()) {
@@ -107,27 +107,27 @@ export class ServerBodyAnalyzer {
             }
         }
         this.diagnostics.sort((a, b) => a.charPos - b.charPos);
-        return { profile: "server", phase: "types", declarations: this.declarations,
+        return { profile: "formal", phase: "types", declarations: this.declarations,
             variables: this.variables, references: this.references, types: this.types,
             integerLiterals: this.integerLiterals, temporaries: this.temporaries, places: this.places,
             calls: this.calls, diagnostics: this.diagnostics };
     }
 
     /** 元位置付きの診断を追加する。 */
-    private fail(node: AbstractSyntaxNode, message: string): ServerType {
+    private fail(node: AbstractSyntaxNode, message: string): FormalType {
         this.diagnostics.push({ node, charPos: node.charPos, message });
         return errorType;
     }
 
     /** 型の違いは明示変換を要求する。 */
-    private compatible(actual: ServerType, expected: ServerType, node: AbstractSyntaxNode): void {
-        if (actual.kind !== "error" && expected.kind !== "error" && !sameServerType(actual, expected)) {
+    private compatible(actual: FormalType, expected: FormalType, node: AbstractSyntaxNode): void {
+        if (actual.kind !== "error" && expected.kind !== "error" && !sameFormalType(actual, expected)) {
             this.fail(node, "型が一致しません。数値の幅・符号の変更には明示変換を使ってください");
         }
     }
 
     /** 各式の一時値は一度だけ登録する。変数を読む場合でも、その変数と一時値の所有先を区別する。 */
-    private remember(term: Term, type: ServerType): ServerType {
+    private remember(term: Term, type: FormalType): FormalType {
         this.types.set(term, type);
         if (!this.temporaries.has(term)) {
             this.temporaries.set(term, { id: this.temporaries.size, type, expression: term });
@@ -136,9 +136,9 @@ export class ServerBodyAnalyzer {
     }
 
     /** 引数と局所変数は別スコープ。可変大域値を関数から暗黙に利用しない。 */
-    private analyzeFunction(signature: ServerFunctionSignature): void {
+    private analyzeFunction(signature: FormalFunctionSignature): void {
         const fn = signature.declaration;
-        const variables = new Map<string, ServerVariable>();
+        const variables = new Map<string, FormalVariable>();
         for (const parameter of signature.parameters) {
             if (builtinNames.has(parameter.declaration.name)) {
                 this.fail(parameter.declaration, "組込み操作の名前は引数に使えません");
@@ -240,15 +240,15 @@ export class ServerBodyAnalyzer {
     }
 
     /** リテラルには代入先・仮引数等の数値幅を伝える。 */
-    private expression(term: Term, scope: Fn | Module, expected?: ServerType): ServerType {
-        let type: ServerType = errorType;
+    private expression(term: Term, scope: Fn | Module, expected?: FormalType): FormalType {
+        let type: FormalType = errorType;
         if (term instanceof ConstNum || (term instanceof App && term.fncName === "-" && term.args[0] instanceof ConstNum && term.args.length === 1)) {
             const literal = term instanceof ConstNum ? term : term.args[0] as ConstNum;
             if (/^[0-9]+$/.test(literal.text) && !(expected?.kind === "scalar" && expected.name.startsWith("float"))) {
                 const integerType = expected?.kind === "scalar" && ["int", "int64", "uint8", "uint32", "uint64"].includes(expected.name)
-                    ? expected as ServerIntegerType : intType;
+                    ? expected as FormalIntegerType : intType;
                 try {
-                    this.integerLiterals.set(term, parseServerIntegerLiteral(literal.text, integerType, term instanceof App));
+                    this.integerLiterals.set(term, parseFormalIntegerLiteral(literal.text, integerType, term instanceof App));
                     type = integerType;
                 }
                 catch (error) {
@@ -342,10 +342,10 @@ export class ServerBodyAnalyzer {
     }
 
     /** フィールド・要素のアクセス先を元の根へ結び付け、所有値の暗黙コピーを後段で検出できるようにする。 */
-    private access(app: App, scope: Fn | Module): ServerType {
+    private access(app: App, scope: Fn | Module): FormalType {
         const base = app.args[0];
         const baseType = targetType(this.expression(base, scope));
-        let type: ServerType = errorType;
+        let type: FormalType = errorType;
         const parent = this.places.get(base) ?? { root: this.temporaries.get(base)!, path: [], type: baseType };
         if (app.fncName === "." && app.args[1] instanceof RefVar) {
             const name = app.args[1].name;
@@ -376,7 +376,7 @@ export class ServerBodyAnalyzer {
     }
 
     /** 呼出し先を静的に決める。型注釈だけの名前を実行時の一般オブジェクトにはしない。 */
-    private call(app: App, scope: Fn | Module, expected?: ServerType): ServerType {
+    private call(app: App, scope: Fn | Module, expected?: FormalType): FormalType {
         if (this.variables.get(scope)?.has(app.fncName)) {
             return this.fail(app, "変数の値を関数として呼び出すことはできません");
         }
@@ -418,7 +418,7 @@ export class ServerBodyAnalyzer {
     }
 
     /** キーワードでも式の評価順は元の順とし、宣言の仮引数へ対応付ける。 */
-    private arguments(app: App, args: readonly Term[], parameters: readonly { declaration: { name: string }; type: ServerType }[], scope: Fn | Module): void {
+    private arguments(app: App, args: readonly Term[], parameters: readonly { declaration: { name: string }; type: FormalType }[], scope: Fn | Module): void {
         const used = new Set<number>();
         for (const [index, argument] of args.entries()) {
             const position = argument instanceof KeywordArgument ? parameters.findIndex(parameter => parameter.declaration.name === argument.name) : index;
@@ -442,19 +442,19 @@ export class ServerBodyAnalyzer {
      * 組込みは静的な名前と型で解決する。整数バイナリAPIは(data, offset, 型名, order[, value])。
      * orderは"little"/"big"リテラル、list/Optionの生成は型付きの文脈を要求する。
      */
-    private resolveBuiltin(app: App, scope: Fn | Module, expected?: ServerType,
-        member?: { receiver: Term; type: ServerType; name: string }): ServerType {
+    private resolveBuiltin(app: App, scope: Fn | Module, expected?: FormalType,
+        member?: { receiver: Term; type: FormalType; name: string }): FormalType {
         const args = member === undefined ? app.args : app.args.slice(1);
         const name = member?.name ?? app.fncName;
-        const argument = (index: number, context?: ServerType): ServerType => args[index] === undefined
+        const argument = (index: number, context?: FormalType): FormalType => args[index] === undefined
             ? this.fail(app, "組込み操作の引数が不足しています") : this.expression(args[index], scope, context);
         const count = (n: number): void => {
             if (args.length !== n || args.some(value => value instanceof KeywordArgument)) {
                 this.fail(app, `この組込み操作には位置引数が${n}個必要です`);
             }
         };
-        let operation: ServerBuiltinOperation;
-        let type: ServerType = errorType;
+        let operation: FormalBuiltinOperation;
+        let type: FormalType = errorType;
         if (member === undefined && ["move", "clone", "drop"].includes(name)) {
             count(1);
             type = argument(0, expected);
@@ -467,7 +467,7 @@ export class ServerBodyAnalyzer {
             count(2);
             type = argument(0);
             const target = this.places.get(args[0]);
-            if (target === undefined || target.root.type.kind === "borrow" || getServerValueMode(target.type) === "borrowed") {
+            if (target === undefined || target.root.type.kind === "borrow" || getFormalValueMode(target.type) === "borrowed") {
                 this.fail(app, "replaceの対象には更新可能な変数・フィールド・要素が必要です");
             }
             this.compatible(argument(1, type), type, app);
@@ -558,7 +558,7 @@ export class ServerBodyAnalyzer {
             this.compatible(argument(1, intType), intType, app);
             const typeName = args[2] instanceof RefVar ? args[2].name : "";
             const valid = ["int", "int64", "uint8", "uint32", "uint64"].includes(typeName);
-            const integerType: ServerType = valid ? { kind: "scalar", name: typeName as "int" } : this.fail(app, "固定長整数の型名が必要です");
+            const integerType: FormalType = valid ? { kind: "scalar", name: typeName as "int" } : this.fail(app, "固定長整数の型名が必要です");
             if (!(args[3] instanceof Str) || !["little", "big"].includes(args[3].text)) {
                 this.fail(app, "バイト順はlittleまたはbigの文字列リテラルにしてください");
             }
@@ -585,6 +585,6 @@ export class ServerBodyAnalyzer {
 }
 
 /** 1-Aの結果から本体の型を解析する。 */
-export function analyzeServerBodies(declarations: ServerDeclarationAnalysis): ServerBodyAnalysis {
-    return new ServerBodyAnalyzer(declarations).analyze();
+export function analyzeFormalBodies(declarations: FormalDeclarationAnalysis): FormalBodyAnalysis {
+    return new FormalBodyAnalyzer(declarations).analyze();
 }

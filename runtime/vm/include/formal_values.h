@@ -1,5 +1,5 @@
 /**
- * @file server_values.h
+ * @file formal_values.h
  * @brief Pythonの1-Bで共通BytecodeVMに接続する、単一所有の値操作。
  */
 #pragma once
@@ -9,10 +9,10 @@
 
 /**
  * @brief 単一所有の値・コンテナ・検査付き演算。別のVMやGCは作らない。
- * @details ServerScalar/ServerOwnedは既存のbytecode version 7/8へ符号化しない。1-C以降の検査・生成の接続は別段階。
+ * @details FormalScalar/FormalOwnedは既存のbytecode version 7/8へ符号化しない。1-C以降の検査・生成の接続は別段階。
  * 型情報と要素/フィールド型表はVMの所有本体より長く保持する。stop後は外部へ渡したValueも失効する。
  */
-namespace ServerValues {
+namespace FormalValues {
     /**
      * @brief 実行時の値の型。数値は既存バイトコードのタグや命令番号として使用しない。
      */

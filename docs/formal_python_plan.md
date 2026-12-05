@@ -1,8 +1,8 @@
-# アプリサーバーに向けたPythonの修正計画
+# Formal Pythonの修正計画
 
 2026年12月5日。状態：メモリ管理仕様に合わせた修正計画。1-Aと1-Bのコードを反映し、ビルド・実行確認は未実施。
 
-[アプリサーバー開発仕様](appserver_design.md)を基に、現行のPython解析器・バイトコード生成器・C++ VMとの差分と修正順序を整理する。メモリ管理は[メモリ管理仕様・実装計画](appserver_memory_model.md)を優先し、「単一所有権の森＋スコープ付き借用＋世代番号付き弱参照」に従う。型の表記は同仕様のBorrow／MutBorrow、list／bytes、WeakRef／ObjectIDへ統一する。
+Formalは、形式仕様・自動証明を見据えたPythonの言語機能・解析基盤の名称であり、対象分野を限定しない。本書は現行のPython解析器・バイトコード生成器・C++ VMとの差分と修正順序を整理し、第3段階では[アプリサーバー開発仕様](formal_design.md)への適用を扱う。メモリ管理は[メモリ管理仕様・実装計画](formal_memory_model.md)を優先し、「単一所有権の森＋スコープ付き借用＋世代番号付き弱参照」に従う。型の表記は同仕様のBorrow／MutBorrow、list／bytes、WeakRef／ObjectIDへ統一する。
 
 本書では採用するメモリモデルと、未確定の具体構文・APIを区別する。型名やコード例は表記案であり、実装済みという意味ではない。実装時には対応するソースコメントへ契約を置く。
 
@@ -12,7 +12,7 @@
 
 | 段階 | 内容 | 到達点 |
 |---|---|---|
-| 1 | アプリサーバーに必要なPythonの追加機能を実装 | 型、単一所有権、move／clone／drop、借用、型付きストア・WeakRef、エラー処理等を実装し、共通部分をVMで実行できる。メモリ管理仕様の調査・所有・借用・ストアの工程に対応する。まだRustは生成しない。 |
+| 1 | FormalのPython追加機能を実装 | 型、単一所有権、move／clone／drop、借用、型付きストア・WeakRef、エラー処理等を実装し、共通部分をVMで実行できる。メモリ管理仕様の調査・所有・借用・ストアの工程に対応する。まだRustは生成しない。 |
 | 2 | PythonからRustソースを生成し、Rustで実行 | 第1段階で受理したPythonからSafe Rustを生成する。計算結果・弱参照の有効性・エラー・副作用の順序をVMと比較できる。 |
 | 3 | Pythonでアプリサーバーを記述し、Rustで実行 | DB本体・RPC・認証・業務処理を段階的に実装し、OS・通信・暗号・同期等を限定したRust APIへ接続する。 |
 
@@ -22,37 +22,37 @@
 
 正本は各ソースのコメントである。[VMの概要](python-vm-overview.md)と[オブジェクト・配列対応の記録](../web/docs/diagram/python/object-array-change-map.md)も参照した。
 
-| 対象 | 現在の状態 | サーバー向けの差分 |
+| 対象 | 現在の状態 | Formal向けの差分 |
 |---|---|---|
 | 字句・構文解析 | `lex.ts`、`parser.ts`、`syntax.ts`。関数・クラス・if・while・return・import等を表現する。関数の型注釈は単純名。 | `Borrow[T]`等の型引数、変数・フィールドの型宣言、`with`、限定した例外処理を追加する。予約語として認識するだけでは実行対応を意味しない。 |
 | 型解析 | `semantic.ts`の`PythonType`はint・float・str・none・object等。関数の呼出し箇所を通じて単一の引数型・戻り値型を推論する。 | 所有・借用の区別、明示した関数署名、制御フローごとの初期化・移動状態を追加する。 |
 | 型注釈 | `annotationType()`は通常実行でint・float・None、Remote専用解析でstrも扱う。 | クラス型、コンテナ型、追加の数値型を署名へ書けるようにする。 |
-| オブジェクト・配列 | 代入・引数・returnは本体参照を共有し、循環参照も許す。ndarrayはfloat32・uint8・object、確保後の形状は固定。 | サーバー用では暗黙の共有を認めず、所有するコンテナと借用を区別する。 |
-| 長寿命の非所有参照 | サーバー用の型付きストア・世代番号付きWeakRefは未実装。 | 所有型と別のWeakRef、解決時の検査、削除・再利用時の無効化が必要。 |
+| オブジェクト・配列 | 代入・引数・returnは本体参照を共有し、循環参照も許す。ndarrayはfloat32・uint8・object、確保後の形状は固定。 | Formal用では暗黙の共有を認めず、所有するコンテナと借用を区別する。 |
+| 長寿命の非所有参照 | Formal用の型付きストア・世代番号付きWeakRefは未実装。 | 所有型と別のWeakRef、解決時の検査、削除・再利用時の無効化が必要。 |
 | メモリ | `BytecodeHeap`の移動しないヒープとマーク＆スイープGC。`BytecodeVM::ret()`は値スロットを戻し、本体は共有する。 | Rust側は所有値の破棄で解放する。既存VMのGCを無条件に削除しない。 |
 | スタック | `Value`の配列が引数・局所変数・一時値を保持し、`Frame`が呼出し元の状態を保持する。本体は別のヒープ。 | 独立したフレーム別「データスタック」を前提に変更しない。Rustの配置をVMの配置へ合わせる必要もない。 |
-| 数値 | VMの基本はint32とfloat32。整数の範囲、ゼロ除算、浮動小数点の非有限値等を検査する。True／Falseは意味解析上int。 | サーバー用のbool、64bit整数、バイナリ用符号なし整数を追加する。既存数値型の幅は黙って変えない。 |
+| 数値 | VMの基本はint32とfloat32。整数の範囲、ゼロ除算、浮動小数点の非有限値等を検査する。True／Falseは意味解析上int。 | Formal用のbool、64bit整数、バイナリ用符号なし整数を追加する。既存数値型の幅は黙って変えない。 |
 | 文字列 | リテラル・f文字列と表示APIを中心とする。 | 所有するUTF-8文字列、バイト列、変換・比較等が必要。 |
 | 制御構文 | 通常VMの意味解析は主にif・while。parserの`ForStatement`は通常の意味解析で未対応。 | まず`for i in range(n)`、次に型付きコンテナの走査を追加する。 |
 | エラー | VMは実行エラーで停止する。ユーザーのtry／except・raise・withは未実装。 | リクエスト単位のエラー伝播・回復と、ロック等の確実な解放が必要。 |
-| 実行先 | `PythonAnalysisOptions.target`はesp32・browser・cpu。CPUの通常APIはprintが基本。 | サーバー用の言語検査とAPI集合を明示する入口が必要。cpu指定だけでサーバー機能が利用できるとはしない。 |
+| 実行先 | `PythonAnalysisOptions.target`はesp32・browser・cpu。CPUの通常APIはprintが基本。 | Formal用の言語検査とAPI集合を明示する入口が必要。cpu指定だけでサーバー機能が利用できるとはしない。 |
 | Rust・検証 | 現行の生成器はバイトコード、数値カーネルのC／C++等。Webのpackage.jsonにRust生成や汎用Pythonのtestコマンドはない。 | Rustバックエンド・CLI・検証手順を追加する。既存の`verify`はRust実行の確認にはならない。 |
 
 過去の設計にあったコンストラクタの所有フレーム継承や、関数終了時の本体一括解放は、現行GC方式では廃止されている。その古い方式を復活させる計画にはしない。
 
 ## 3. メモリ管理仕様の適用
 
-### 3.1 サーバー用の検査を明示する
+### 3.1 Formal用の検査を明示する
 
-既存の教材Pythonは共有・循環参照を使えるまま維持し、サーバー用のコンパイル入口で厳しい所有権検査を必須にする。入口の名称は仮に`server`とし、最初から多数の設定項目は設けない。
+既存の教材Pythonは共有・循環参照を使えるまま維持し、Formal用のコンパイル入口で厳しい所有権検査を必須にする。言語プロファイルの名称は`formal`とし、最初から多数の設定項目は設けない。
 
 - 字句・構文解析と名前解決の共通部分を利用する。
 - 追加構文を読めても、その実行先で未対応ならコード生成前に診断する。
-- サーバー用ソースはVMへ渡す場合も同じ所有権検査を通す。通常VM経路で検査を迂回しない。
+- Formal用ソースはVMへ渡す場合も同じ所有権検査を通す。通常VM経路で検査を迂回しない。
 - 所有権検査が失敗したコードはRust生成へ進めない。Rustコンパイラも生成結果を再検査する。
-- 通常VMの既存GCは互換性のため維持する。サーバー用の論理的なメモリは所有者とdropで管理し、新しいGC・参照カウント・Arenaを初期導入しない。比較用VMもdrop・弱参照失効をGCまで遅延させず、共通仕様を実行する。
+- 通常VMの既存GCは互換性のため維持する。Formal用の論理的なメモリは所有者とdropで管理し、新しいGC・参照カウント・Arenaを初期導入しない。比較用VMもdrop・弱参照失効をGCまで遅延させず、共通仕様を実行する。
 
-この分離はメモリ管理仕様第9節に従う。共有・循環参照を利用する既存のブラウザー・ESP32・数値計算の意味を保ち、サーバー用の制約を明示して適用する。所有の森は自作Pythonから観測できる論理構造であり、スタック・ヒープの配置やOS・TLS・アロケータ等の内部構造とは区別する。
+この分離はメモリ管理仕様第9節に従う。共有・循環参照を利用する既存のブラウザー・ESP32・数値計算の意味を保ち、Formal用の制約を明示して適用する。所有の森は自作Pythonから観測できる論理構造であり、スタック・ヒープの配置やOS・TLS・アロケータ等の内部構造とは区別する。
 
 ### 3.2 所有する値と借用する値
 
@@ -161,7 +161,7 @@ Rust自体もメモリリークを完全には禁止しない。上の制限は�
 - `TypeExpression`等の専用ASTを追加し、単純な名前の`RefVar`だけで型引数・所有区分を表さない。`Borrow[Buffer]`、`MutBorrow[Buffer]`、`list[T]`、`Option[T]`等を解析する。
 - ユーザー定義の汎用ジェネリクス、動的多相、通常クラスの継承は初期版に追加しない。まず組込みの型引数だけを実装する。
 - `int`はint32、`float`はfloat32を維持する案とし、bool、int64、uint8、uint32、uint64、float64を必要な順に追加する。DBのID・ファイル位置・WAL番号には幅を明示する。
-- 異なる数値型の変換は、範囲検査する明示的な変換を用いる。サーバー用ではboolとintを別にし、条件式はboolに限定する案とする。
+- 異なる数値型の変換は、範囲検査する明示的な変換を用いる。Formal用ではboolとintを別にし、条件式はboolに限定する案とする。
 - 64bit整数リテラルは元の文字列からBigInt等で正確に解析する。現在の`ConstNum.value`のJavaScript Numberを経由して丸めない。
 - 金額は単位を決めた整数を基本とする。汎用Decimalは初期必須機能に含めない。
 
@@ -183,7 +183,7 @@ Rust自体もメモリリークを完全には禁止しない。上の制限は�
 
 コンテナの確保・拡張、文字列連結、cloneにはサイズ上限と失敗経路を設ける。Rustでは[`try_reserve`](https://doc.rust-lang.org/std/vec/struct.Vec.html#method.try_reserve)等による確保確認を使い、未信頼の長さを無検査の確保や増加へ渡さない。標準のCloneを呼ぶだけで、確保失敗や要求単位の容量制限に対応できたとはしない。OSがプロセスを終了させる場合まで、言語のエラーとして回復できるとは保証しない。
 
-既存ndarrayは維持する。サーバー初期版ではNumPy・Tensor・kernel経路を必須にせず、汎用サーバー用コンテナをobject ndarrayのGC参照共有で代用しない。
+既存ndarrayは維持する。Formalの初期版ではNumPy・Tensor・kernel経路を必須にせず、Formalの汎用コンテナをobject ndarrayのGC参照共有で代用しない。
 
 ### 4.3 クラス、制御構文、初期化
 
@@ -192,7 +192,7 @@ Rust自体もメモリリークを完全には禁止しない。上の制限は�
 - `for i in range(n)`を追加し、次に借用したlist／bytesの走査を追加する。走査中に対象コンテナの長さを変更しない。
 - ifの合流では全ての到達経路で初期化済み・移動されていない値だけを使えるようにする。ループの再実行、break・continue・return・エラー脱出も検査する。
 - 局所変数の名前の範囲とRustのブロックの範囲を混同しない。例えば両分岐で初期化するPython変数は、Rust側でも分岐後に使える形へ生成する。
-- 再帰関数をRustへ機械的に移すとVMの64フレーム上限が失われる。初期サーバー用では再帰・相互再帰を診断して禁止する案とし、B+木等はループで記述する。
+- 再帰関数をRustへ機械的に移すとVMの64フレーム上限が失われる。初期Formal用では再帰・相互再帰を診断して禁止する案とし、B+木等はループで記述する。
 - オブジェクトのアドレスによる同一性は公開しない。`is None`はOptionの検査に限定し、業務上の同一性は明示したIDで比較する。
 
 ### 4.4 エラー伝播と資源解放
@@ -202,7 +202,7 @@ Rust自体もメモリリークを完全には禁止しない。上の制限は�
 - 初期のエラーは固定のコードと説明を持つ組込み型とし、例外クラスの継承や任意オブジェクトのthrowは扱わない。
 - 例外を捕捉する範囲、exceptの変数、raiseの位置をASTに保持する。内部のエラーコードと、外部へ返してよい情報は区別する。
 - ゼロ除算、範囲外、容量超過、I/O失敗等を制御されたエラーへ変換する。入力エラーをRustのpanicで処理しない。
-- 初期版では全サーバー関数を失敗可能として扱えばよい。例外効果の高度な推論・宣言は先に追加しない。
+- 初期版では全Formal関数を失敗可能として扱えばよい。例外効果の高度な推論・宣言は先に追加しない。
 - `assert`は実行時検査として追加し、本番でも無効にしない。自動証明・形式検証は対象外。
 - `with`は借用、ファイル、ロック、トランザクション等の承認した組込み型だけに対応する。任意の`__enter__`／`__exit__`、任意のfinally、例外抑制は初期版に追加しない。
 - with内の正常終了、return、break、continue、エラー脱出の全経路で資源を解放する。借用やガードをwithの外へ持ち出せないようにする。
@@ -216,8 +216,8 @@ Rust自体もメモリリークを完全には禁止しない。上の制限は�
 
 - ビルド入口から参照されるファイルを確定し、名前・型・呼出し先をビルド時に解決する。実行時にモジュール名やファイルパスを計算して読み込まない。
 - 初期版は循環importを診断する。モジュール直下は宣言と不変な定数を基本とし、ファイルを読むだけでサーバーを起動するような副作用を設けない。
-- 起動時の状態構築は明示した入口の関数で行う。任意パッケージの読込み、eval、exec、動的import、実行時コード生成はサーバー用で禁止する。
-- VMとRustは同じ解決済みモジュール集合を使用する。既存の機器・NumPyのimportとサーバー用の許可APIを混同しない。
+- 起動時の状態構築は明示した入口の関数で行う。任意パッケージの読込み、eval、exec、動的import、実行時コード生成はFormal用で禁止する。
+- VMとRustは同じ解決済みモジュール集合を使用する。既存の機器・NumPyのimportとFormal用の許可APIを混同しない。
 
 ## 5. DB・サーバーに必要なメモリ境界
 
@@ -268,7 +268,7 @@ DBから取得した業務オブジェクトは、初期仕様では独立した
 - 初期DBは単一のRwLockで保護し、読取りトランザクションは共有、更新トランザクションは排他のガードを終了処理まで保持する。読取りから書込みへの昇格は行わない。
 - セッション・認証・DB等のロックが重なる場合は取得の固定順序を決めるか同時保持を禁止する。DBロック中のネットワークI/O・外部待機は禁止する。同一DBの入れ子トランザクションも初期版では禁止する案とする。
 - DB本体・解決したWeakRefへの借用は、ロックガードの有効範囲に収める。エラーやpanicでガードが解放されてもDBの整合性は自動回復しないため、rollback・失敗時の使用停止・WAL回復を第3段階で実装する。
-- 可変のモジュール大域変数はサーバー用では禁止する。初期化済みの不変な設定と、明示的に渡すサーバー状態・要求状態を基本とする。
+- 可変のモジュール大域変数はFormal用では禁止する。初期化済みの不変な設定と、明示的に渡すサーバー状態・要求状態を基本とする。
 - キャンセルや期限到来は処理境界でエラーとして伝え、ガードを解放する。処理中のスレッドを強制終了してrollbackする方式にはしない。
 
 OS・ネットワーク・暗号・ファイルの実装は第3段階で限定APIへ接続する。第1段階で必要なのは、各APIの所有値・借用・エラー・資源解放の契約を表現できる型と制御構文である。
@@ -316,28 +316,28 @@ Rustの構文へ置換する前に、次の観測可能な動作を固定する�
 
 | 順序 | 作業 | 完了条件 |
 |---|---|---|
-| 1-A | サーバー用入口と追加型の表現を設計。型注釈AST、変数・フィールド宣言、署名を追加する。 | 新旧の実行先を明示して解析できる。未対応機能を診断する。構文からのソース再生成も対応する。 |
+| 1-A | Formal用入口と追加型の表現を設計。型注釈AST、変数・フィールド宣言、署名を追加する。 | 新旧の実行先を明示して解析できる。未対応機能を診断する。構文からのソース再生成も対応する。 |
 | 1-B | bool、str、bytes、list[T]、Option、固定幅整数とバイナリ操作を追加し、単一所有権とmove／clone／drop・置換・初期化検査を実装する。 | 型・容量・所有先が定まり、二重所有・所有の循環・移動後使用を拒否する。clone時の弱参照コピー規則と深い木の破棄方針を定める。 |
 | 1-C | Borrow／MutBorrow、呼出し中と明示ブロック内の借用、再借用・ガード寿命の検査を実装する。 | 競合借用、寿命超過、借用中の削除・移動を拒否する。所有値のreturnと格納は許可する。 |
 | 1-D | 型付きストア、WeakRef、登録・解決・削除、ストアID・世代番号の管理を追加する。 | 弱参照の循環を扱い、削除・再利用後の旧ハンドル、型・ストア不一致を拒否する。世代番号上限のスロットを再利用しない。 |
 | 1-E | for／range、限定したtry／except／raise・assert、組込みwithの脱出処理を追加する。 | ループ・分岐・早期return・エラーを含む全経路で借用終了・drop・ハンドル失効を規定し、VMで実行できる。 |
 | 1-F | 静的モジュール分割、ObjectIDとサーバーAPIの型・所有・エラー・effectsの宣言を整備する。 | 複数ファイルの小さい処理例を解決・実行でき、WeakRefとObjectIDを混同しない。実OS資源やDBへの未接続APIを実行可能と表示しない。 |
 
-1-Aのコードは[公開入口](../web/diagram/ts/python/server-language.ts)、[構文木](../web/diagram/ts/python/syntax.ts)、[構文解析](../web/diagram/ts/python/parser.ts)、[宣言解析](../web/diagram/ts/python/server-semantic.ts)へ反映した。宣言専用のserver-language.d.tsは実装へ置き換えた。
+1-Aのコードは[公開入口](../web/diagram/ts/python/formal-language.ts)、[構文木](../web/diagram/ts/python/syntax.ts)、[構文解析](../web/diagram/ts/python/parser.ts)、[宣言解析](../web/diagram/ts/python/formal-semantic.ts)へ反映した。宣言専用のformal-language.d.tsは実装へ置き換えた。
 
-1-Bの宣言専用server-stage-1b.d.tsを[実装の入口](../web/diagram/ts/python/server-stage-1b.ts)へ置き換え、[型・操作表](../web/diagram/ts/python/server-types.ts)、[本体解析](../web/diagram/ts/python/server-body.ts)、[所有権・初期化検査](../web/diagram/ts/python/ownership.ts)を追加した。共通VMの[値操作](../runtime/vm/src/server_values.cpp)を実装し、明示的なVMソース一覧へ追加した。APIの具体的な契約はこれらのソースコメントを正本とする。
+1-Bの宣言専用formal-stage-1b.d.tsを[実装の入口](../web/diagram/ts/python/formal-stage-1b.ts)へ置き換え、[型・操作表](../web/diagram/ts/python/formal-types.ts)、[本体解析](../web/diagram/ts/python/formal-body.ts)、[所有権・初期化検査](../web/diagram/ts/python/ownership.ts)を追加した。共通VMの[値操作](../runtime/vm/src/formal_values.cpp)を実装し、明示的なVMソース一覧へ追加した。APIの具体的な契約はこれらのソースコメントを正本とする。
 
-出力を生成しないTypeScript型チェック（Web本体・DL CLI）は成功した。C++を含むビルド、実行・ブラウザー・通信・実機確認、新規の模擬テストは未実施。1-C以降の借用・ストア・例外構文の検査、およびサーバー用コード生成・命令への接続は未実装であり、1-Bの結果は実行可能なプログラムではない。
+出力を生成しないTypeScript型チェック（Web本体・DL CLI）は成功した。C++を含むビルド、実行・ブラウザー・通信・実機確認、新規の模擬テストは未実施。1-C以降の借用・ストア・例外構文の検査、およびFormal用コード生成・命令への接続は未実装であり、1-Bの結果は実行可能なプログラムではない。
 
-1-Bからメモリ操作の中間表現と成功・失敗の契約を導入し、1-C〜1-Eで借用・弱参照・全脱出経路への対応を揃える。検査未完成の中間成果物はサーバー用の正式実行入口として公開しない。
+1-Bからメモリ操作の中間表現と成功・失敗の契約を導入し、1-C〜1-Eで借用・弱参照・全脱出経路への対応を揃える。検査未完成の中間成果物はFormal用の正式実行入口として公開しない。
 
-通常VMの既存GCは維持する。サーバー用の比較実行では、所有スコープの終了時に論理的なdropとWeakRefの失効を行う。根を外してGCを待つだけでは、削除直後のWeakRefを解決できる誤りを防げない。既存ヒープを内部格納に利用する場合も、生存判定と資源解放をGCの回収時刻へ依存させない。
+通常VMの既存GCは維持する。Formal用の比較実行では、所有スコープの終了時に論理的なdropとWeakRefの失効を行う。根を外してGCを待つだけでは、削除直後のWeakRefを解決できる誤りを防げない。既存ヒープを内部格納に利用する場合も、生存判定と資源解放をGCの回収時刻へ依存させない。
 
 第1段階では実OS資源を公開せず、言語側の脱出処理とホストへ渡す解放契約までを実装する。Root・ワーカー・実ロックとの接続と並行動作は第3段階の完了条件とする。
 
 ### 第2段階：Rust生成と実行
 
-1. サーバー用の型・所有権検査結果からRustを生成する。バイトコードをRustへ翻訳する方式にはしない。
+1. Formal用の型・所有権検査結果からRustを生成する。バイトコードをRustへ翻訳する方式にはしない。
 2. 第1段階の型付き中間表現を再利用し、所有権・move／clone／drop・借用範囲・弱参照・ロックガード・effectsをRustへ反映する。汎用的な多段IRを先に作らない。
 3. 値・式・if／while／for、関数、クラス、コンテナ、借用、型付きストア・WeakRef、エラー処理の順に対応する。未対応の構文は明示して停止する。
 4. 生成crateへ`#![forbid(unsafe_code)]`を置く。必要な低レベルunsafeは別crateの小さな監査対象へ限定する。任意のRust断片・FFI・外部crateをPythonソースから注入できないようにする。
@@ -366,24 +366,24 @@ DBスキーマやRPC公開指定の記法は、この段階の別計画で決め
 | [lex.ts](../web/diagram/ts/python/lex.ts) | 型・バイナリリテラル等に必要な字句だけ追加する。64bit整数の原文を保持する。 |
 | [syntax.ts](../web/diagram/ts/python/syntax.ts) | 型注釈、型付き宣言、with、例外処理等のノードとソース再生成。 |
 | [parser.ts](../web/diagram/ts/python/parser.ts) | `readAnnotation()`、`readFn()`、`readClass()`、`readSimpleStatement()`等を拡張。 |
-| [semantic.ts](../web/diagram/ts/python/semantic.ts) | 型・関数署名・クラス解決、サーバー用APIの選択。`annotationType()`、`assignment()`、`call()`、`statement()`、`resolvePython()`等が接点。 |
-| [server-language.ts](../web/diagram/ts/python/server-language.ts)、[server-semantic.ts](../web/diagram/ts/python/server-semantic.ts) | 1-Aの公開入口と宣言・署名解析。構文・型注釈だけを解析し、コード生成可能な結果とは区別する。 |
-| [server-stage-1b.ts](../web/diagram/ts/python/server-stage-1b.ts)、[server-body.ts](../web/diagram/ts/python/server-body.ts) | 1-Bの公開入口と本体の型・変数・組込み操作の解決。 |
+| [semantic.ts](../web/diagram/ts/python/semantic.ts) | 型・関数署名・クラス解決、Formal用APIの選択。`annotationType()`、`assignment()`、`call()`、`statement()`、`resolvePython()`等が接点。 |
+| [formal-language.ts](../web/diagram/ts/python/formal-language.ts)、[formal-semantic.ts](../web/diagram/ts/python/formal-semantic.ts) | 1-Aの公開入口と宣言・署名解析。構文・型注釈だけを解析し、コード生成可能な結果とは区別する。 |
+| [formal-stage-1b.ts](../web/diagram/ts/python/formal-stage-1b.ts)、[formal-body.ts](../web/diagram/ts/python/formal-body.ts) | 1-Bの公開入口と本体の型・変数・組込み操作の解決。 |
 | [ownership.ts](../web/diagram/ts/python/ownership.ts) | 1-Bの所有・初期化・移動・dropと分岐・反復の検査。借用・ガード寿命の検査は1-Cで追加する。VMのスロット配置へ依存しない。 |
-| [server-types.ts](../web/diagram/ts/python/server-types.ts) | 型付き解析結果と少数のメモリ操作、所有先、成功・失敗時の解放契約。memory-ir.tsの配置案をここへまとめ、後続段階で借用範囲・ガード・effectsを加える。 |
+| [formal-types.ts](../web/diagram/ts/python/formal-types.ts) | 型付き解析結果と少数のメモリ操作、所有先、成功・失敗時の解放契約。memory-ir.tsの配置案をここへまとめ、後続段階で借用範囲・ガード・effectsを加える。 |
 | [bytecode.ts](../web/diagram/ts/python/bytecode.ts) | VMで実行する追加型・演算・制御構文と、move／clone／drop・借用終了・弱参照操作を生成。通常の`generateBytecode()`等の意味を保つ。 |
-| [bytecode_vm.h](../runtime/vm/include/bytecode_vm.h)、[bytecode_vm.cpp](../runtime/vm/src/bytecode_vm.cpp) | 追加値・ストア・WeakRef・drop・エラー捕捉・with脱出。`Value`、`Frame`、`call()`／`ret()`等への影響を確認。サーバー用の論理的な生存判定をGCから分離。 |
-| [server_values.h](../runtime/vm/include/server_values.h)、[server_values.cpp](../runtime/vm/src/server_values.cpp) | 1-Bの共通VMの値・検査付き数値演算・所有コンテナ操作と解放。既存GC本体および既存バイトコード形式とは区別する。 |
+| [bytecode_vm.h](../runtime/vm/include/bytecode_vm.h)、[bytecode_vm.cpp](../runtime/vm/src/bytecode_vm.cpp) | 追加値・ストア・WeakRef・drop・エラー捕捉・with脱出。`Value`、`Frame`、`call()`／`ret()`等への影響を確認。Formal用の論理的な生存判定をGCから分離。 |
+| [formal_values.h](../runtime/vm/include/formal_values.h)、[formal_values.cpp](../runtime/vm/src/formal_values.cpp) | 1-Bの共通VMの値・検査付き数値演算・所有コンテナ操作と解放。既存GC本体および既存バイトコード形式とは区別する。 |
 | [bytecode_heap.h](../runtime/vm/include/bytecode_heap.h)、[bytecode_heap.cpp](../runtime/vm/src/bytecode_heap.cpp) | 必要な追加コンテナの保持・探索。通常VMのGCを保持する。WeakRefを所有辺やGCの根としてたどらない。Rust側のアロケータへ転用しない。 |
 | [bytecode_format.h](../runtime/vm/include/bytecode_format.h)、[bytecode_validation.cpp](../runtime/vm/src/bytecode_validation.cpp)、[debug-info.ts](../web/diagram/ts/python/debug-info.ts) | 値・命令・形式を変える場合の形式検証、版、配置、診断への追従。関連する各ホストも確認する。 |
-| `web/diagram/ts/python/server-api.ts`（新規案） | Borrow／MutBorrow、list／bytes、WeakRef／ObjectID、型付きストアとガードの宣言。各APIの所有・借用・失敗・effectsを記述。既存の機器API定義とは役割を分ける。 |
-| `web/diagram/ts/python/server-modules.ts`（新規案） | ビルド対象の静的importと宣言の解決。ソースの読込み自体はCLI等の入口が担当する。 |
+| `web/diagram/ts/python/formal-api.ts`（新規案） | Borrow／MutBorrow、list／bytes、WeakRef／ObjectID、型付きストアとガードの宣言。各APIの所有・借用・失敗・effectsを記述。既存の機器API定義とは役割を分ける。 |
+| `web/diagram/ts/python/formal-modules.ts`（新規案） | ビルド対象の静的importと宣言の解決。ソースの読込み自体はCLI等の入口が担当する。 |
 | `web/diagram/ts/python/rust.ts`（新規案） | 第2段階のRust生成。型・所有権検査済みの情報だけを受け取る。 |
 | `web/scripts/app-cli.ts`（新規案） | 解析・Rust生成・ビルド・実行の開発用入口。既存DL CLIとは用途を分ける。 |
-| `platforms/server/`（新規案） | 第2段階の最小Rust実行先と、第3段階のOS・通信接続。プラットフォーム依存処理を共通C++ VMへ入れない。 |
-| `platforms/server/src/store.rs`（新規案） | Safe Rustの型付きスロットストア、ハンドルの検査・失効・再利用禁止。M6・M7を実行時に保証する。 |
+| `platforms/formal/`（新規案） | 第2段階の最小Rust実行先と、第3段階のOS・通信接続。プラットフォーム依存処理を共通C++ VMへ入れない。 |
+| `platforms/formal/src/store.rs`（新規案） | Safe Rustの型付きスロットストア、ハンドルの検査・失効・再利用禁止。M6・M7を実行時に保証する。 |
 
-所有権規則の複数ファイル間の契約は`ownership.ts`の解析入口と`server-types.ts`の結果型、操作の事前・事後条件は対応する宣言の近くへまとめる。型の契約は型定義、バイトコードの契約は生成器・形式の宣言、APIの契約は正本の宣言の近くへ置く。本書はメモリ管理仕様に従う実装順序と未解決事項の記録として残す。
+所有権規則の複数ファイル間の契約は`ownership.ts`の解析入口と`formal-types.ts`の結果型、操作の事前・事後条件は対応する宣言の近くへまとめる。型の契約は型定義、バイトコードの契約は生成器・形式の宣言、APIの契約は正本の宣言の近くへ置く。本書はメモリ管理仕様に従う実装順序と未解決事項の記録として残す。
 
 機器APIを変更する場合は`web/diagram/python/device.pyi`と生成器を修正し、生成物を手編集しない。サーバー機能追加だけを理由に機器APIや既存RPCの番号を変更しない。
 
@@ -411,7 +411,7 @@ Web実装を変えた段階では`cd web; npm.cmd run verify`を実施する。�
 
 | 項目 | 採用方針に沿った具体化案 | 決定の時期 |
 |---|---|---|
-| サーバー用入口 | 既存教材の意味を保つ制限プロファイルの呼出し方・診断・生成経路を決める。 | 1-Aの前 |
+| Formal用入口 | 既存教材の意味を保つ制限プロファイルの呼出し方・診断・生成経路を決める。 | 1-Aの前 |
 | 所有・借用の記法 | T、Borrow／MutBorrow、list／bytesを表記案にし、move／cloneの受渡しとselfの記法を決める。 | 1-A〜1-C |
 | 借用ブロック | 引数・局所スコープに限定する規則に従い、with等での束縛・再借用・失効の構文を決める。 | 1-Cの前 |
 | ストア操作 | 登録、WeakRef生成、成功時だけの借用束縛、削除・置換の失敗時の所有先を決める。IDと世代の非復活は必須。 | 1-Dの前 |

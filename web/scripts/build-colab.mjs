@@ -129,7 +129,7 @@ const archive = { "diagram-colab.html": strToU8(html) };
 const sourcePaths = [
     ...await files(resolve(project, "runtime/vm/include")),
     ...await files(resolve(project, "runtime/protocol/include")),
-    ...["bytecode_vm.cpp", "bytecode_format.cpp", "bytecode_validation.cpp", "bytecode_heap.cpp", "numpy_native.cpp", "server_values.cpp"]
+    ...["bytecode_vm.cpp", "bytecode_format.cpp", "bytecode_validation.cpp", "bytecode_heap.cpp", "numpy_native.cpp", "formal_values.cpp"]
         .map(name => resolve(project, "runtime/vm/src", name)),
     resolve(project, "runtime/protocol/src/uroa_wire.generated.cpp"),
     ...licensePaths.map(path => resolve(project, path)),

@@ -8,8 +8,11 @@
  */
 export const indexOpr = "t[i]";
 
-/** 構文と制約を選ぶ言語プロファイル。機器やCPU等の実行先とは区別する。 */
-export type PythonLanguageProfile = "standard" | "server";
+/**
+ * 構文と制約を選ぶ言語プロファイル。機器やCPU等の実行先とは区別する。
+ * formalは形式仕様・検証に向けた言語機能を選び、対象分野を限定しない。証明の完了を意味しない。
+ */
+export type PythonLanguageProfile = "standard" | "formal";
 
 /**
  * 単純代入または複合代入の記号であるかを調べる。
@@ -131,7 +134,7 @@ export abstract class AbstractSyntaxNode {
 /**
  * 型名と型引数を保持する、値の式とは独立した型注釈AST。
  * parser.tsが元位置と親参照を設定し、意味解析が型名・引数の個数・使用位置を検査する。
- * standardの単純名も同じ表現を使う。serverではBorrow[Order]等の入れ子を保持する。
+ * standardの単純名も同じ表現を使う。formalではBorrow[Order]等の入れ子を保持する。
  */
 export class TypeExpression extends AbstractSyntaxNode {
     /**
@@ -476,8 +479,8 @@ export class Statement extends AbstractSyntaxNode {
 }
 
 /**
- * serverのname: Typeまたはname: Type = value。局所変数・大域変数・フィールドの宣言を表す。
- * 配置と型の制約はserver-semantic.ts、初期化のフロー検査は後続段階が担当する。
+ * formalのname: Typeまたはname: Type = value。局所変数・大域変数・フィールドの宣言を表す。
+ * 配置と型の制約はformal-semantic.ts、初期化のフロー検査は後続段階が担当する。
  * 自己属性への通常の代入は既存のCallStatementを使い、このノードでは名前だけを宣言する。
  */
 export class TypedDeclarationStatement extends Statement {

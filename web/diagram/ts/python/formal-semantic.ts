@@ -1,5 +1,5 @@
 /**
- * serverプロファイルの型注釈・変数宣言・クラスと関数の署名を解析する。
+ * formalプロファイルの型注釈・変数宣言・クラスと関数の署名を解析する。
  * parser.ts/syntax.tsの木を読み、通常VMの意味解析・機器API・コード生成とは独立した結果を返す。
  */
 import {
@@ -10,11 +10,11 @@ import { parsePython } from "./parser.js";
 import type { PythonDiagnostic } from "./semantic.js";
 
 /**
- * serverで注釈として識別する型。VMのスロット型・機器APIのclassIdとは共有しない。
+ * formalで注釈として識別する型。VMのスロット型・機器APIのclassIdとは共有しない。
  * scalarのint/floatは既存のint32/float32相当。1-Aでは演算や領域確保を実装しない。
  * errorは診断回復用で、実行時の例外やユーザーが注釈に書ける型ではない。
  */
-export type ServerType =
+export type FormalType =
     | {
         /** 幅と符号の決まったスカラー型。 */
         kind: "scalar";
@@ -32,22 +32,22 @@ export type ServerType =
         /** 一つの要素型または参照先型を持つ組込み型。 */
         kind: "list" | "option" | "borrow" | "mutBorrow" | "weakRef" | "objectId";
         /** 解決済みの要素型または参照先型。 */
-        target: ServerType;
+        target: FormalType;
     };
 
 /** 借用を置ける位置と、所有するコンテナ内部の格納を区別する。 */
-export type ServerTypeUse = "parameter" | "return" | "local" | "field" | "global";
+export type FormalTypeUse = "parameter" | "return" | "local" | "field" | "global";
 
 /** 注釈から確定した、宣言順の仮引数。 */
-export interface ServerParameterSignature {
+export interface FormalParameterSignature {
     /** 名前と注釈の元位置を持つ仮引数。 */
     declaration: Variable;
     /** 解決済みの型。不正な場合はerror。 */
-    type: ServerType;
+    type: FormalType;
 }
 
 /** 呼出し側の型推論に依存せず、宣言から決めた関数署名。 */
-export interface ServerFunctionSignature {
+export interface FormalFunctionSignature {
     /** 元の関数またはメソッド。 */
     declaration: Fn;
     /** 通常関数・メソッド・構築中の__init__の区別。 */
@@ -55,56 +55,56 @@ export interface ServerFunctionSignature {
     /** メソッドの所有クラス。通常関数ではundefined。 */
     owner: ClassDefinition | undefined;
     /** selfを含む仮引数。構築中のselfは所有クラスから型を決められる。 */
-    parameters: readonly ServerParameterSignature[];
+    parameters: readonly FormalParameterSignature[];
     /** 明示した戻り値型。__init__だけは注釈省略時もNone。借用の返却は禁止。 */
-    returnType: ServerType;
+    returnType: FormalType;
 }
 
 /** 固定フィールドの宣言と型。初期化の全経路検査は後続の1-Bが担当する。 */
-export interface ServerFieldSignature {
+export interface FormalFieldSignature {
     /** クラス直下の型付きフィールド宣言。 */
     declaration: TypedDeclarationStatement;
     /** 借用を含まないフィールド型。 */
-    type: ServerType;
+    type: FormalType;
 }
 
 /** クラスの固定フィールドとメソッドの署名。 */
-export interface ServerClassSignature {
+export interface FormalClassSignature {
     /** 元のクラス宣言。 */
     declaration: ClassDefinition;
     /** 宣言順を保つフィールド名から署名への表。 */
-    fields: ReadonlyMap<string, ServerFieldSignature>;
+    fields: ReadonlyMap<string, FormalFieldSignature>;
     /** メソッド名から署名への表。__init__も含める。 */
-    methods: ReadonlyMap<string, ServerFunctionSignature>;
+    methods: ReadonlyMap<string, FormalFunctionSignature>;
 }
 
 /**
  * 1-Aの宣言解析結果。diagnosticsが空でも本体の型検査・所有権検査は未実施。
- * parser.tsはserverの構文木を作り、本処理が型注釈と署名だけを解決する。
- * semantic.tsの通常VM解析とbytecode.tsの生成器はserverの木を拒否する。
+ * parser.tsはformalの構文木を作り、本処理が型注釈と署名だけを解決する。
+ * semantic.tsの通常VM解析とbytecode.tsの生成器はformalの木を拒否する。
  * 1-B以降の検査が揃うまで実行可能とはせず、PythonAnalysisとも互換にしない。
  */
-export interface ServerDeclarationAnalysis {
-    /** サーバー用の制限プロファイル。 */
-    profile: "server";
+export interface FormalDeclarationAnalysis {
+    /** Formal用の制限プロファイル。 */
+    profile: "formal";
     /** 型注釈・宣言解析だけが済んだ段階。 */
     phase: "declarations";
     /** 変更せずに保持する、元ソース・元位置・親参照付きの木。 */
     module: Module;
     /** クラス名から署名への対応。 */
-    classes: ReadonlyMap<string, ServerClassSignature>;
+    classes: ReadonlyMap<string, FormalClassSignature>;
     /** 通常関数名から署名への対応。メソッドはclasses側に保持する。 */
-    functions: ReadonlyMap<string, ServerFunctionSignature>;
+    functions: ReadonlyMap<string, FormalFunctionSignature>;
     /** 型付き変数・フィールドの宣言に書かれた型。 */
-    declarations: ReadonlyMap<TypedDeclarationStatement, ServerType>;
+    declarations: ReadonlyMap<TypedDeclarationStatement, FormalType>;
     /** 型引数も含む、型注釈ノードから型への対応。 */
-    types: ReadonlyMap<TypeExpression, ServerType>;
+    types: ReadonlyMap<TypeExpression, FormalType>;
     /** 未知の型・型引数・重複・注釈欠落・禁止位置・未対応構文等の診断。 */
     diagnostics: readonly PythonDiagnostic[];
 }
 
 /** 型引数を持たない組込みの型名。実行時APIの登録表ではない。 */
-const simpleTypes = new Map<string, ServerType>([
+const simpleTypes = new Map<string, FormalType>([
     ["bool", { kind: "scalar", name: "bool" }],
     ["int", { kind: "scalar", name: "int" }],
     ["int64", { kind: "scalar", name: "int64" }],
@@ -124,38 +124,38 @@ const genericTypes = new Map<string, "list" | "option" | "borrow" | "mutBorrow" 
     ["MutBorrow", "mutBorrow"], ["WeakRef", "weakRef"], ["ObjectID", "objectId"]
 ]);
 
-/** serverでは提供しない動的なコード読込み・実行の名前。 */
+/** formalでは提供しない動的なコード読込み・実行の名前。 */
 const dynamicNames = new Set(["eval", "exec", "__import__"]);
 
 /**
- * serverの宣言を収集し、型注釈と明示した署名を解決する。
+ * formalの宣言を収集し、型注釈と明示した署名を解決する。
  * クラス名を先に集めて前方参照を許し、構文木と他の解析状態は変更しない。
  * 所有権のフロー検査・ストア・effects・Rust生成は後続段階の責任。
  */
-export class ServerDeclarationResolver {
+export class FormalDeclarationResolver {
     /** 型名から元のクラスへの対応。署名解決より先に収集する。 */
     private readonly classDeclarations = new Map<string, ClassDefinition>();
     /** 解決済みのクラス署名。 */
-    private readonly classes = new Map<string, ServerClassSignature>();
+    private readonly classes = new Map<string, FormalClassSignature>();
     /** 解決済みの通常関数署名。 */
-    private readonly functions = new Map<string, ServerFunctionSignature>();
+    private readonly functions = new Map<string, FormalFunctionSignature>();
     /** モジュール直下の宣言名の重複検査。 */
     private readonly moduleNames = new Map<string, AbstractSyntaxNode>();
     /** 型付き宣言に書かれた型。 */
-    private readonly declarations = new Map<TypedDeclarationStatement, ServerType>();
+    private readonly declarations = new Map<TypedDeclarationStatement, FormalType>();
     /** 型引数を含む注釈ノードの解決結果。 */
-    private readonly types = new Map<TypeExpression, ServerType>();
+    private readonly types = new Map<TypeExpression, FormalType>();
     /** 元位置付きの意味診断。 */
     private readonly diagnostics: PythonDiagnostic[] = [];
 
     /**
-     * serverとして解析された木だけを受け取る。
-     * @param module parsePython(text, { profile: "server" })の結果。
+     * formalとして解析された木だけを受け取る。
+     * @param module parsePython(text, { profile: "formal" })の結果。
      * @throws {Error} standardの木が渡された場合。
      */
     constructor(private readonly module: Module) {
-        if (module.profile !== "server") {
-            throw new Error("サーバー用の宣言解析にはserverプロファイルの構文木が必要です");
+        if (module.profile !== "formal") {
+            throw new Error("Formal用の宣言解析にはformalプロファイルの構文木が必要です");
         }
     }
 
@@ -163,7 +163,7 @@ export class ServerDeclarationResolver {
      * 宣言名、型注釈、署名と未対応構文を調べる。関数本体の式の型は確定しない。
      * @returns 診断を含む宣言解析結果。診断なしでもコード生成はできない。
      */
-    resolve(): ServerDeclarationAnalysis {
+    resolve(): FormalDeclarationAnalysis {
         this.collectDeclarations();
         for (const [name, declaration] of this.classDeclarations) {
             this.classes.set(name, this.resolveClassSignature(declaration));
@@ -175,13 +175,13 @@ export class ServerDeclarationResolver {
         }
         this.checkSupportedSyntax(this.module);
         this.diagnostics.sort((left, right) => left.charPos - right.charPos);
-        return { profile: "server", phase: "declarations", module: this.module,
+        return { profile: "formal", phase: "declarations", module: this.module,
             classes: this.classes, functions: this.functions, declarations: this.declarations,
             types: this.types, diagnostics: this.diagnostics };
     }
 
     /** 同じノード・説明の重複を除いて診断を追加し、依存先へerror型を返す。 */
-    private fail(node: AbstractSyntaxNode, message: string): ServerType {
+    private fail(node: AbstractSyntaxNode, message: string): FormalType {
         if (!this.diagnostics.some(diagnostic => diagnostic.node === node && diagnostic.message === message)) {
             this.diagnostics.push({ charPos: node.charPos, message, node });
         }
@@ -219,7 +219,7 @@ export class ServerDeclarationResolver {
      * @param annotation 元位置付きの注釈ノード。
      * @param use 借用が許される引数・局所変数か、保持・返却先かの区別。
      */
-    private resolveType(annotation: TypeExpression, use: ServerTypeUse): ServerType {
+    private resolveType(annotation: TypeExpression, use: FormalTypeUse): FormalType {
         const cached = this.types.get(annotation);
         if (cached !== undefined) {
             return cached;
@@ -228,7 +228,7 @@ export class ServerDeclarationResolver {
         const simple = simpleTypes.get(annotation.name);
         const generic = genericTypes.get(annotation.name);
         const owner = this.classDeclarations.get(annotation.name);
-        let type: ServerType;
+        let type: FormalType;
         if (generic !== undefined) {
             if (argumentsTypes.length !== 1) {
                 type = this.fail(annotation, `${annotation.name}の型引数は一つ必要です`);
@@ -261,13 +261,13 @@ export class ServerDeclarationResolver {
      * __init__の先頭selfは構築中の所有クラス型、通常メソッドのselfは同じクラスの借用型とする。
      * __init__の戻り値だけは省略時None。その他の引数・戻り値の省略は診断する。
      */
-    private resolveFunctionSignature(fn: Fn, owner?: ClassDefinition): ServerFunctionSignature {
+    private resolveFunctionSignature(fn: Fn, owner?: ClassDefinition): FormalFunctionSignature {
         const constructor = owner !== undefined && fn.name === "__init__";
         const names = new Map<string, AbstractSyntaxNode>();
-        const parameters = fn.args.map((parameter, index): ServerParameterSignature => {
+        const parameters = fn.args.map((parameter, index): FormalParameterSignature => {
             this.declareName(parameter.name, parameter, names);
             const self = owner !== undefined && index === 0;
-            let type: ServerType;
+            let type: FormalType;
             if (parameter.annotation !== undefined) {
                 type = this.resolveType(parameter.annotation, "parameter");
             }
@@ -293,7 +293,7 @@ export class ServerDeclarationResolver {
         if (owner !== undefined && fn.args.length === 0) {
             this.fail(fn, "メソッドには先頭引数selfが必要です");
         }
-        let returnType: ServerType;
+        let returnType: FormalType;
         if (fn.returnAnnotation !== undefined) {
             returnType = this.resolveType(fn.returnAnnotation, "return");
         }
@@ -319,9 +319,9 @@ export class ServerDeclarationResolver {
     }
 
     /** 固定フィールドとメソッドだけを収集し、同名のフィールド・メソッドも重複として診断する。 */
-    private resolveClassSignature(declaration: ClassDefinition): ServerClassSignature {
-        const fields = new Map<string, ServerFieldSignature>();
-        const methods = new Map<string, ServerFunctionSignature>();
+    private resolveClassSignature(declaration: ClassDefinition): FormalClassSignature {
+        const fields = new Map<string, FormalFieldSignature>();
+        const methods = new Map<string, FormalFunctionSignature>();
         const names = new Map<string, AbstractSyntaxNode>();
         for (const statement of declaration.block.statements) {
             if (statement instanceof TypedDeclarationStatement) {
@@ -348,7 +348,7 @@ export class ServerDeclarationResolver {
     }
 
     /**
-     * 解析できた構文でもserverで未対応のものを診断し、黙って読み飛ばさない。
+     * 解析できた構文でもformalで未対応のものを診断し、黙って読み飛ばさない。
      * ここでの本体走査は構文の許可と型付き宣言の収集だけで、式の型や名前の束縛は検査しない。
      */
     private checkSupportedSyntax(node: AbstractSyntaxNode): void {
@@ -356,18 +356,18 @@ export class ServerDeclarationResolver {
             return;
         }
         if (node instanceof ClassDefinition && node.remote) {
-            this.fail(node, "serverではRemote指定・クラス継承は未対応です");
+            this.fail(node, "formalではRemote指定・クラス継承は未対応です");
         }
         if (node instanceof Fn) {
             const container = node.parent?.parent;
             if (container !== this.module && !(container instanceof ClassDefinition)) {
-                this.fail(node, "serverでは入れ子の関数定義は未対応です");
+                this.fail(node, "formalでは入れ子の関数定義は未対応です");
             }
             if (node.asynchronous || node.decorators.length !== 0) {
-                this.fail(node, "serverではasync・デコレーターは未対応です");
+                this.fail(node, "formalではasync・デコレーターは未対応です");
             }
             if (container instanceof ClassDefinition && node.name.startsWith("__") && node.name !== "__init__") {
-                this.fail(node, "serverでは__init__以外の特殊メソッドは未対応です");
+                this.fail(node, "formalでは__init__以外の特殊メソッドは未対応です");
             }
         }
         if (node instanceof TypedDeclarationStatement && !this.declarations.has(node)) {
@@ -378,20 +378,20 @@ export class ServerDeclarationResolver {
             this.declarations.set(node, this.resolveType(node.annotation, local ? "local" : "global"));
         }
         if (node instanceof ForStatement) {
-            this.fail(node, "serverのfor実行は1-Eで対応します。現在は未対応です");
+            this.fail(node, "formalのfor実行は1-Eで対応します。現在は未対応です");
         }
         if (node instanceof GlobalStatement) {
-            this.fail(node, "serverではglobalによる共有可変状態の参照は許可しません");
+            this.fail(node, "formalではglobalによる共有可変状態の参照は許可しません");
         }
         if (node instanceof Statement && node.keyword === "import") {
-            this.fail(node, "serverの静的importは1-Fで対応します。現在は未対応です");
+            this.fail(node, "formalの静的importは1-Fで対応します。現在は未対応です");
         }
         if (node instanceof RefVar && dynamicNames.has(node.name)) {
-            this.fail(node, `serverでは動的なコード実行・読込みを許可しません: ${node.name}`);
+            this.fail(node, `formalでは動的なコード実行・読込みを許可しません: ${node.name}`);
         }
         const memberCall = node instanceof App && node.fncName === "()" && node.args[0] instanceof App && node.args[0].fncName === ".";
         if (node instanceof App && (["[]", ",", "<generator>"].includes(node.fncName) || node.fncName === "()" && !memberCall)) {
-            this.fail(node, "serverではリスト・タプル・内包表記の構文と動的な関数呼出しは未対応です");
+            this.fail(node, "formalではリスト・タプル・内包表記の構文と動的な関数呼出しは未対応です");
         }
         for (const child of node.children) {
             this.checkSupportedSyntax(child);
@@ -400,21 +400,21 @@ export class ServerDeclarationResolver {
 }
 
 /**
- * serverの構文木から署名・型付き宣言だけを同期で解決する。
+ * formalの構文木から署名・型付き宣言だけを同期で解決する。
  * DOM、機器API、外部モジュール読込み、バイトコード生成には接続しない。
- * @param module serverプロファイルの構文木。
+ * @param module formalプロファイルの構文木。
  * @returns 1-Aの宣言解析結果。意味エラーはdiagnosticsに蓄積する。
  */
-export function resolveServerDeclarations(module: Module): ServerDeclarationAnalysis {
-    return new ServerDeclarationResolver(module).resolve();
+export function resolveFormalDeclarations(module: Module): FormalDeclarationAnalysis {
+    return new FormalDeclarationResolver(module).resolve();
 }
 
 /**
- * serverとして構文解析し、1-Aの型・宣言・署名を解析する、ブラウザーとNode.js共通の入口。
+ * formalとして構文解析し、1-Aの型・宣言・署名を解析する、ブラウザーとNode.js共通の入口。
  * @param text 自作Pythonのソース。
  * @returns 宣言解析結果。module.toString()で型注釈を含むソースを再生成できる。
  * @throws {SyntaxError} 構文不正の場合。意味エラーはdiagnosticsに返す。
  */
-export function analyzeServerDeclarations(text: string): ServerDeclarationAnalysis {
-    return resolveServerDeclarations(parsePython(text, { profile: "server" }));
+export function analyzeFormalDeclarations(text: string): FormalDeclarationAnalysis {
+    return resolveFormalDeclarations(parsePython(text, { profile: "formal" }));
 }

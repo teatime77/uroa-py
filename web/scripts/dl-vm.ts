@@ -441,7 +441,7 @@ export class DeepLearningVmRunner {
         const sources = [buildJoin(directory, "main.cpp"), buildJoin(directory, "tensor_model_vm.cpp"),
             ...["platforms/pc/src/tensor_program.cpp", "platforms/pc/src/mnist.cpp", "runtime/tensor/src/tensor_vm.cpp",
                 "runtime/vm/src/bytecode_vm.cpp", "runtime/vm/src/bytecode_format.cpp",
-                "runtime/vm/src/bytecode_validation.cpp", "runtime/vm/src/bytecode_heap.cpp", "runtime/vm/src/server_values.cpp",
+                "runtime/vm/src/bytecode_validation.cpp", "runtime/vm/src/bytecode_heap.cpp", "runtime/vm/src/formal_values.cpp",
                 "runtime/vm/src/numpy_native.cpp", "runtime/protocol/src/uroa_wire.generated.cpp"]
                 .map(source => buildJoin(root, source))];
         const args = /^cl(?:\.exe)?$/i.test(basename(compiler)) ? [

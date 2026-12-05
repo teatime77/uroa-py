@@ -8,7 +8,7 @@
 #include <memory>
 #include "bytecode_heap.h"
 
-namespace ServerValues {
+namespace FormalValues {
     struct Body;
     class Operations;
 }
@@ -26,7 +26,7 @@ namespace uroa::tensor {
 class BytecodeVM {
     public:
     /**
-     * @brief サーバー用の残った所有本体も解放する。既存native APIのresetはstopの契約に従う。
+     * @brief Formal用の残った所有本体も解放する。既存native APIのresetはstopの契約に従う。
      */
     ~BytecodeVM();
     static constexpr uint32_t MaxStack = 1024; ///< 管理領域・引数・局所・一時値の上限。
@@ -98,9 +98,9 @@ class BytecodeVM {
         String,
         Object,
         HeapReference, ///< 8: GC本体参照。SnapshotではclassIdだけを送る。
-        ServerScalar, ///< 9: 1-Bの独立したスカラー。classIdはServerValues::Kind。
-        ServerOwned, ///< 10: GCで探索しない単一所有本体。server_values.cppだけが移転・破棄する。
-        Moved ///< 11: サーバー用の移動済みスロット。既存wire形式へ出力しない。
+        FormalScalar, ///< 9: 1-Bの独立したスカラー。classIdはFormalValues::Kind。
+        FormalOwned, ///< 10: GCで探索しない単一所有本体。formal_values.cppだけが移転・破棄する。
+        Moved ///< 11: Formal用の移動済みスロット。既存wire形式へ出力しない。
     };
 
     /**
@@ -108,16 +108,16 @@ class BytecodeVM {
      */
     struct Value {
         Type type = Type::Uninitialized; ///< 未初期化・数値・管理値・文字列・機器・GC本体を区別する。
-        uint16_t classId = 0; ///< Object/HeapReferenceの型ID、ServerScalarのKind。ほかの型では使用しない。
+        uint16_t classId = 0; ///< Object/HeapReferenceの型ID、FormalScalarのKind。ほかの型では使用しない。
         union {
             int32_t integer = 0; ///< Integerの符号付き32bit整数値。初期値は0。
             float real; ///< Floatの単精度値。演算と外部呼出しでは有限性も検査する。
             uint32_t address; ///< 管理値・文字列ID・機器ハンドル。C++ポインターではない。
             BytecodeHeap::Block *reference; ///< HeapReferenceだけが使うGCヘッダーへのポインター。整数から復元しない。
-            int64_t signedInteger; ///< ServerScalarの符号付き整数。
-            uint64_t unsignedInteger; ///< ServerScalarの符号なし整数・bool。
-            double doubleReal; ///< ServerScalarのfloat32/float64。float32は丸めた値を格納する。
-            ServerValues::Body *owned; ///< ServerOwnedの単一所有本体。通常VMの参照コピー経路へ渡さない。
+            int64_t signedInteger; ///< FormalScalarの符号付き整数。
+            uint64_t unsignedInteger; ///< FormalScalarの符号なし整数・bool。
+            double doubleReal; ///< FormalScalarのfloat32/float64。float32は丸めた値を格納する。
+            FormalValues::Body *owned; ///< FormalOwnedの単一所有本体。通常VMの参照コピー経路へ渡さない。
         };
     };
 
@@ -585,13 +585,13 @@ class BytecodeVM {
     uint16_t functionCount_ = 0; ///< 関数表の件数。call()が入口PCを二分探索するときに使う。
     std::unique_ptr<Value[]> nativeResults_; ///< start()で最大結果幅を確保し、callNative()が初期化・再利用する。
     uint32_t nativeResultSlots_ = 0; ///< 再利用領域のスロット数。stop()で0へ戻す。
-    friend class ServerValues::Operations;
+    friend class FormalValues::Operations;
     /**
-     * @brief stop/破棄でサーバー用の全本体を解放する。GC探索や外部型表の参照はしない。
+     * @brief stop/破棄でFormal用の全本体を解放する。GC探索や外部型表の参照はしない。
      */
-    void clearServerValues();
-    ServerValues::Body *serverBodies_ = nullptr; ///< サーバー本体の確保一覧。到達性回収には使わない。
-    size_t serverBytes_ = 0; ///< サーバー所有本体の確保バイト数。server_values.cppが更新する。
+    void clearFormalValues();
+    FormalValues::Body *formalBodies_ = nullptr; ///< Formal本体の確保一覧。到達性回収には使わない。
+    size_t formalBytes_ = 0; ///< Formal所有本体の確保バイト数。formal_values.cppが更新する。
     BytecodeHeap heap_{MaxHeapBytes}; ///< 通常VMのGC本体の確保・解放を所有する。
     uint16_t globalRootCount_ = 0; ///< コンパイラー一時領域を除く大域の根の数。
     std::unique_ptr<Value[]> stack_; ///< VMの値スタック。stop()が解放する。

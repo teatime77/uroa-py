@@ -1,33 +1,33 @@
-/** serverの1-Bの所有権・初期化を検査し、元のASTと一組の所有操作・終了処理を作る。 */
+/** formalの1-Bの所有権・初期化を検査し、元のASTと一組の所有操作・終了処理を作る。 */
 import {
     AbstractSyntaxNode, App, BlockStatement, CallStatement, Fn, IfStatement, KeywordArgument,
     Module, RefVar, ReturnStatement, Statement, Term, TypedDeclarationStatement, WhileStatement, indexOpr
 } from "./syntax.js";
-import { analyzeServerDeclarations } from "./server-semantic.js";
-import type { ServerFunctionSignature, ServerType } from "./server-semantic.js";
+import { analyzeFormalDeclarations } from "./formal-semantic.js";
+import type { FormalFunctionSignature, FormalType } from "./formal-semantic.js";
 import type { PythonDiagnostic } from "./semantic.js";
-import { analyzeServerBodies } from "./server-body.js";
-import { canCloneServerType, getServerValueMode } from "./server-types.js";
+import { analyzeFormalBodies } from "./formal-body.js";
+import { canCloneFormalType, getFormalValueMode } from "./formal-types.js";
 import type {
-    ServerBodyAnalysis, ServerFlowState, ServerMemoryOperation, ServerOwnershipAnalysis,
-    ServerPlace, ServerTemporary, ServerValueState, ServerVariable
-} from "./server-types.js";
+    FormalBodyAnalysis, FormalFlowState, FormalMemoryOperation, FormalOwnershipAnalysis,
+    FormalPlace, FormalTemporary, FormalValueState, FormalVariable
+} from "./formal-types.js";
 
 /** 更新可能な解析中のフロー。結果に渡す際は各状態をコピーする。 */
-type Flow = Map<ServerVariable | ServerTemporary, ServerValueState>;
+type Flow = Map<FormalVariable | FormalTemporary, FormalValueState>;
 
 /** CopyなOptionもVMでは独立した本体を持つため解放する。Rust生成時は不要なdropを省ける。 */
-function needsDrop(type: ServerType): boolean {
-    return getServerValueMode(type) === "owned" || type.kind === "option";
+function needsDrop(type: FormalType): boolean {
+    return getFormalValueMode(type) === "owned" || type.kind === "option";
 }
 
 /** 集合や状態を分岐間で共有して書き換えない。 */
-function copyFlow(state: ServerFlowState): Flow {
+function copyFlow(state: FormalFlowState): Flow {
     return new Map([...state].map(([root, value]) => [root, { ...value, initializedFields: new Set(value.initializedFields) }]));
 }
 
 /** 同じ有限の抽象状態に収束したか比較する。数値そのものをループ解析の状態にしない。 */
-function sameFlow(left: ServerFlowState, right: ServerFlowState): boolean {
+function sameFlow(left: FormalFlowState, right: FormalFlowState): boolean {
     if (left.size !== right.size) {
         return false;
     }
@@ -49,37 +49,37 @@ function sameFlow(left: ServerFlowState, right: ServerFlowState): boolean {
  * 入出力は型付きASTの評価順に対応する。組込みの内部のallocate等はその呼出しの所有効果であり、
  * 後段は同じ確保を二度実行しない。ここから既存のバイトコード生成器へは接続しない。
  */
-export class ServerOwnershipChecker {
+export class FormalOwnershipChecker {
     /** 全段階の診断。 */
     private readonly diagnostics: PythonDiagnostic[];
     /** 各ノードの直前・正常終了後の状態。 */
-    private readonly before = new Map<AbstractSyntaxNode, ServerFlowState>();
-    private readonly after = new Map<AbstractSyntaxNode, ServerFlowState>();
+    private readonly before = new Map<AbstractSyntaxNode, FormalFlowState>();
+    private readonly after = new Map<AbstractSyntaxNode, FormalFlowState>();
     /** 所有効果と正常・異常終了時の解放。 */
-    private readonly operations = new Map<AbstractSyntaxNode, ServerMemoryOperation[]>();
-    private readonly normalCleanup = new Map<AbstractSyntaxNode, readonly ServerMemoryOperation[]>();
-    private readonly errorCleanup = new Map<AbstractSyntaxNode, readonly ServerMemoryOperation[]>();
+    private readonly operations = new Map<AbstractSyntaxNode, FormalMemoryOperation[]>();
+    private readonly normalCleanup = new Map<AbstractSyntaxNode, readonly FormalMemoryOperation[]>();
+    private readonly errorCleanup = new Map<AbstractSyntaxNode, readonly FormalMemoryOperation[]>();
     /** ループのbreak/continueの経路。 */
     private readonly loops: { breaks: Flow[]; continues: Flow[] }[] = [];
     /** 現在の関数。 */
-    private signature: ServerFunctionSignature | undefined;
+    private signature: FormalFunctionSignature | undefined;
     /** 呼出し元へ返す根を、関数内の正常終了処理から除外する。 */
-    private readonly returnRoots = new Map<ReturnStatement, ServerTemporary>();
+    private readonly returnRoots = new Map<ReturnStatement, FormalTemporary>();
     /** 置換で取り出して捨てる古い値。元の代入式のNone型とは区別する。 */
-    private readonly discardedRoots = new Map<App, ServerTemporary>();
+    private readonly discardedRoots = new Map<App, FormalTemporary>();
     /** ループの再解析で操作表を重複生成しない。検査自体は繰り返す。 */
     private emitEnabled = true;
     /** 本体解析の一時値と重ならない追加スロット番号。 */
     private nextTemporaryId: number;
 
     /** 本体解析の診断を引き継ぐ。 */
-    constructor(private readonly body: ServerBodyAnalysis) {
+    constructor(private readonly body: FormalBodyAnalysis) {
         this.diagnostics = [...body.diagnostics];
         this.nextTemporaryId = body.temporaries.size;
     }
 
     /** 所有権・初期化を検査する。診断なしでも借用検査・実行接続は未完了。 */
-    analyze(): ServerOwnershipAnalysis {
+    analyze(): FormalOwnershipAnalysis {
         if (this.diagnostics.length === 0) {
             const declarations = this.body.declarations;
             this.checkScope(declarations.module, declarations.module.block);
@@ -98,7 +98,7 @@ export class ServerOwnershipChecker {
             }
         }
         this.diagnostics.sort((a, b) => a.charPos - b.charPos);
-        return { profile: "server", phase: "ownership", body: this.body, before: this.before, after: this.after,
+        return { profile: "formal", phase: "ownership", body: this.body, before: this.before, after: this.after,
             memory: { operations: this.operations, normalCleanup: this.normalCleanup, errorCleanup: this.errorCleanup },
             diagnostics: this.diagnostics };
     }
@@ -111,7 +111,7 @@ export class ServerOwnershipChecker {
     }
 
     /** 初期化済みの型の状態。構築中のselfだけは空のフィールド集合から開始する。 */
-    private available(type: ServerType, constructing = false): ServerValueState {
+    private available(type: FormalType, constructing = false): FormalValueState {
         const target = type.kind === "borrow" || type.kind === "mutBorrow" ? type.target : type;
         return { availability: "available", option: "unknown", initializedFields: new Set(!constructing && target.kind === "class"
             ? this.body.declarations.classes.get(target.declaration.name)?.fields.keys() ?? [] : []) };
@@ -134,7 +134,7 @@ export class ServerOwnershipChecker {
     }
 
     /** 元の全ての到達経路で使用可能な値だけを使用可能に保つ。 */
-    private mergeStates(states: readonly ServerFlowState[]): Flow {
+    private mergeStates(states: readonly FormalFlowState[]): Flow {
         const result: Flow = new Map();
         const roots = new Set(states.flatMap(state => [...state.keys()]));
         for (const root of roots) {
@@ -167,14 +167,14 @@ export class ServerOwnershipChecker {
     }
 
     /** 所有する値だけを逆順に破棄する。未初期化・移動済みは条件付きで除外する。 */
-    private cleanup(node: AbstractSyntaxNode, state: ServerFlowState, normal = false): readonly ServerMemoryOperation[] {
-        const result: ServerMemoryOperation[] = [];
+    private cleanup(node: AbstractSyntaxNode, state: FormalFlowState, normal = false): readonly FormalMemoryOperation[] {
+        const result: FormalMemoryOperation[] = [];
         for (const [root] of [...state].reverse()) {
             if (!needsDrop(root.type)) {
                 continue;
             }
             if (normal && ((this.signature?.kind === "constructor" && "name" in root && root.name === "self")
-                || [...this.returnRoots.values()].includes(root as ServerTemporary))) {
+                || [...this.returnRoots.values()].includes(root as FormalTemporary))) {
                 continue;
             }
             result.push({ node, kind: "drop", input: { root, path: [], type: root.type }, ifAvailable: true });
@@ -185,7 +185,7 @@ export class ServerOwnershipChecker {
     /** 完全な式を評価し終えたら、変数へ移していない所有一時値を解放する。 */
     private releaseTemporaries(node: AbstractSyntaxNode, state: Flow): void {
         const operations = this.normalCleanup.get(node) ?? [];
-        const added: ServerMemoryOperation[] = [];
+        const added: FormalMemoryOperation[] = [];
         for (const [root, value] of [...state].reverse()) {
             if ("expression" in root && ![...this.returnRoots.values()].includes(root)
                 && needsDrop(root.type) && value.availability !== "moved" && value.availability !== "uninitialized") {
@@ -199,7 +199,7 @@ export class ServerOwnershipChecker {
     }
 
     /** 操作の直前の所有者を記録する。操作失敗時の解放はこの状態を基準にする。 */
-    private emit(operation: ServerMemoryOperation, state: ServerFlowState): void {
+    private emit(operation: FormalMemoryOperation, state: FormalFlowState): void {
         if (this.emitEnabled) {
             const operations = this.operations.get(operation.node) ?? [];
             operations.push(operation);
@@ -209,7 +209,7 @@ export class ServerOwnershipChecker {
     }
 
     /** フィールドを使う前に、そのフィールドが構築済みかも検査する。 */
-    private read(place: ServerPlace, node: AbstractSyntaxNode, state: ServerFlowState, writing = false): void {
+    private read(place: FormalPlace, node: AbstractSyntaxNode, state: FormalFlowState, writing = false): void {
         const value = state.get(place.root);
         if (value?.availability !== "available") {
             this.fail(node, "未初期化・移動済み、または一部経路で使用不可の値です");
@@ -245,20 +245,20 @@ export class ServerOwnershipChecker {
     }
 
     /** 添字を含まない固定フィールド経路だけを識別する。フィールド名にドットは含まれない。 */
-    private fieldKey(place: ServerPlace): string | undefined {
+    private fieldKey(place: FormalPlace): string | undefined {
         return place.path.every(part => part.kind === "field")
             ? place.path.map(part => part.kind === "field" ? part.name : "").join(".") : undefined;
     }
 
     /** 根または固定フィールドのOptionの検査結果を読む。 */
-    private optionFact(place: ServerPlace, state: ServerFlowState): "some" | "none" | "unknown" {
+    private optionFact(place: FormalPlace, state: FormalFlowState): "some" | "none" | "unknown" {
         const key = this.fieldKey(place);
         const value = state.get(place.root);
         return key === "" ? value?.option ?? "unknown" : key === undefined ? "unknown" : value?.optionFields?.get(key) ?? "unknown";
     }
 
     /** 更新した場所以下の検査結果を無効化し、判明している新しいOptionの状態を設定する。 */
-    private updateFacts(place: ServerPlace, state: Flow, fact: "some" | "none" | "unknown" = "unknown"): void {
+    private updateFacts(place: FormalPlace, state: Flow, fact: "some" | "none" | "unknown" = "unknown"): void {
         const value = state.get(place.root);
         if (value === undefined) {
             return;
@@ -273,7 +273,7 @@ export class ServerOwnershipChecker {
     }
 
     /** フィールドのアドレス評価では本体全体を外へ渡したことにしない。 */
-    private address(term: Term, state: Flow, writing = false): ServerPlace | undefined {
+    private address(term: Term, state: Flow, writing = false): FormalPlace | undefined {
         const place = this.body.places.get(term);
         if (term instanceof App && (term.fncName === "." || term.fncName === indexOpr)) {
             const base = term.args[0];
@@ -294,15 +294,15 @@ export class ServerOwnershipChecker {
     }
 
     /** 評価した式を所有する一時スロット。 */
-    private temporary(term: Term): ServerPlace {
+    private temporary(term: Term): FormalPlace {
         const root = this.body.temporaries.get(term)!;
         return { root, path: [], type: root.type };
     }
 
     /** 元の親を穴あきにする一般的な部分移動を禁止する。 */
-    private checkMove(source: ServerPlace, output: ServerPlace, node: AbstractSyntaxNode, state: Flow): void {
+    private checkMove(source: FormalPlace, output: FormalPlace, node: AbstractSyntaxNode, state: Flow): void {
         this.read(source, node, state);
-        if (source.path.length !== 0 || getServerValueMode(source.type) === "borrowed") {
+        if (source.path.length !== 0 || getFormalValueMode(source.type) === "borrowed") {
             this.fail(node, "フィールド・要素・借用から直接moveできません。replace/pop/takeを使ってください");
             return;
         }
@@ -316,11 +316,11 @@ export class ServerOwnershipChecker {
     }
 
     /** 既存の所有値は明示的なmove/cloneなしに新しい所有先へ入れない。 */
-    private consume(term: Term, output: ServerPlace, state: Flow): void {
+    private consume(term: Term, output: FormalPlace, state: Flow): void {
         this.evaluate(term, state);
         const source = this.body.places.get(term);
         const type = this.body.types.get(term)!;
-        if (source !== undefined && getServerValueMode(type) === "owned") {
+        if (source !== undefined && getFormalValueMode(type) === "owned") {
             this.fail(term, "所有値の受渡しにはmoveまたはcloneを明示してください");
             return;
         }
@@ -328,11 +328,11 @@ export class ServerOwnershipChecker {
         if (input.root === output.root && input.path.length === 0 && output.path.length === 0) {
             return;
         }
-        if (getServerValueMode(type) === "borrowed") {
+        if (getFormalValueMode(type) === "borrowed") {
             this.fail(term, "借用値の受渡し・保存の検査は1-Cで対応します");
             return;
         }
-        if (getServerValueMode(output.type) === "owned") {
+        if (getFormalValueMode(output.type) === "owned") {
             this.checkMove(input, output, term, state);
         }
         else {
@@ -342,7 +342,7 @@ export class ServerOwnershipChecker {
     }
 
     /** 根への格納。ループの初回が未初期化でも、後続反復の古い所有値を条件付きで破棄する。 */
-    private storeRoot(input: ServerPlace, output: ServerPlace, node: AbstractSyntaxNode, state: Flow): void {
+    private storeRoot(input: FormalPlace, output: FormalPlace, node: AbstractSyntaxNode, state: Flow): void {
         if (needsDrop(output.type)) {
             this.emit({ node, kind: "drop", input: output, ifAvailable: true }, state);
             this.checkMove(input, output, node, state);
@@ -428,14 +428,14 @@ export class ServerOwnershipChecker {
                 }
                 else if (operation === "clone") {
                     this.read(source, app, state);
-                    if (!canCloneServerType(source.type, this.body.declarations)) {
+                    if (!canCloneFormalType(source.type, this.body.declarations)) {
                         this.fail(app, "この型はcloneできません");
                     }
                     this.emit({ node: app, kind: "clone", input: source, output }, state);
                     state.set(output.root, { ...this.available(output.type), option: this.optionFact(source, state) });
                 }
                 else {
-                    if (source.path.length !== 0 || getServerValueMode(source.type) === "borrowed") {
+                    if (source.path.length !== 0 || getFormalValueMode(source.type) === "borrowed") {
                         this.fail(app, "所有する根だけをdropできます");
                     }
                     this.emit({ node: app, kind: "drop", input: source, ifAvailable: false }, state);
@@ -499,11 +499,11 @@ export class ServerOwnershipChecker {
         }
         const parameters = call.kind === "function" ? call.signature.parameters.slice(member === undefined ? 0 : 1)
             : call.signature.methods.get("__init__")?.parameters.slice(1) ?? [];
-        const transferred: ServerTemporary[] = [];
+        const transferred: FormalTemporary[] = [];
         for (const [index, argument] of args.entries()) {
             const expression = argument instanceof KeywordArgument ? argument.value : argument;
             const parameter = argument instanceof KeywordArgument ? parameters.find(item => item.declaration.name === argument.name) : parameters[index];
-            if (parameter !== undefined && getServerValueMode(parameter.type) === "owned") {
+            if (parameter !== undefined && getFormalValueMode(parameter.type) === "owned") {
                 this.consume(expression, this.temporary(expression), state);
                 transferred.push(this.body.temporaries.get(expression)!);
             }
@@ -562,7 +562,7 @@ export class ServerOwnershipChecker {
     }
 
     /** 全ての正常終了経路で構築中のselfのフィールドを確認する。 */
-    private checkConstructor(node: AbstractSyntaxNode, state: ServerFlowState): void {
+    private checkConstructor(node: AbstractSyntaxNode, state: FormalFlowState): void {
         if (this.signature?.kind !== "constructor") {
             return;
         }
@@ -711,11 +711,11 @@ export class ServerOwnershipChecker {
 }
 
 /** 本体の型を保持したまま、所有権・初期化検査と所有操作表を加える。 */
-export function analyzeServerOwnership(body: ServerBodyAnalysis): ServerOwnershipAnalysis {
-    return new ServerOwnershipChecker(body).analyze();
+export function analyzeFormalOwnership(body: FormalBodyAnalysis): FormalOwnershipAnalysis {
+    return new FormalOwnershipChecker(body).analyze();
 }
 
-/** serverのソースから1-A/1-Bを同期で解析する。実行・生成・借用の証明は行わない。 */
-export function analyzeServerStage1B(source: string): ServerOwnershipAnalysis {
-    return analyzeServerOwnership(analyzeServerBodies(analyzeServerDeclarations(source)));
+/** formalのソースから1-A/1-Bを同期で解析する。実行・生成・借用の証明は行わない。 */
+export function analyzeFormalStage1B(source: string): FormalOwnershipAnalysis {
+    return analyzeFormalOwnership(analyzeFormalBodies(analyzeFormalDeclarations(source)));
 }

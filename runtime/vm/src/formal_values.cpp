@@ -1,14 +1,14 @@
 /**
- * @file server_values.cpp
- * @brief 共通VMが所有するサーバー値、検査付き演算、コンテナと単一所有部分木の解放。
+ * @file formal_values.cpp
+ * @brief 共通VMが所有するFormal値、検査付き演算、コンテナと単一所有部分木の解放。
  */
-#include "server_values.h"
+#include "formal_values.h"
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <new>
 
-namespace ServerValues {
+namespace FormalValues {
     /**
      * @brief VMが一意に所有する本体。一覧はstop時の全解放にだけ使い、GC探索は行わない。
      */
@@ -52,17 +52,17 @@ namespace ServerValues {
         }
 
         /**
-         * @brief サーバー値の型種別を取得する。通常VMの値を混ぜない。
+         * @brief Formal値の型種別を取得する。通常VMの値を混ぜない。
          * @param value 値。
          * @param result 成功時の型種別。
-         * @return サーバー値ならtrue。
+         * @return Formal値ならtrue。
          */
         bool kind(const Value &value, Kind &result) {
-            if (value.type == Tag::ServerScalar) {
+            if (value.type == Tag::FormalScalar) {
                 result = static_cast<Kind>(value.classId);
                 return true;
             }
-            if (value.type == Tag::ServerOwned && value.owned) {
+            if (value.type == Tag::FormalOwned && value.owned) {
                 result = value.owned->type.kind;
                 return true;
             }
@@ -70,13 +70,13 @@ namespace ServerValues {
         }
 
         /**
-         * @brief サーバーのスカラー値を構築する。
+         * @brief Formalのスカラー値を構築する。
          * @param type 型種別。
          * @return 空のペイロードを持つ値。
          */
         Value scalar(Kind type) {
             Value value{};
-            value.type = Tag::ServerScalar;
+            value.type = Tag::FormalScalar;
             value.classId = static_cast<uint16_t>(type);
             value.unsignedInteger = 0;
             return value;
@@ -155,7 +155,7 @@ namespace ServerValues {
         bool matches(const Type &type, const Value &value) {
             Kind actual;
             return kind(value, actual) && actual == type.kind
-                && (value.type != Tag::ServerOwned || sameType(type, value.owned->type));
+                && (value.type != Tag::FormalOwned || sameType(type, value.owned->type));
         }
 
         /**
@@ -179,7 +179,7 @@ namespace ServerValues {
          * @return 一致する本体。その他はnullptr。
          */
         Body *body(const Value &value, Kind type) {
-            return value.type == Tag::ServerOwned && value.owned && value.owned->type.kind == type
+            return value.type == Tag::FormalOwned && value.owned && value.owned->type.kind == type
                 ? value.owned : nullptr;
         }
 
@@ -217,7 +217,7 @@ namespace ServerValues {
             while (current) {
                 if (current->values && current->length != 0) {
                     Value &last = current->values[--current->length];
-                    if (last.type == Tag::ServerOwned) {
+                    if (last.type == Tag::FormalOwned) {
                         Body *child = last.owned;
                         last = Value{};
                         child->parent = current;
@@ -293,7 +293,7 @@ namespace ServerValues {
          */
         Value owned(Body *value) {
             Value result{};
-            result.type = Tag::ServerOwned;
+            result.type = Tag::FormalOwned;
             result.owned = value;
             return result;
         }
@@ -306,8 +306,8 @@ namespace ServerValues {
          * @return 一意な根で、循環・深さ超過がなければtrue。
          */
         bool canAttach(Body *parent, const Value &child, uint32_t maximum) {
-            if (child.type != Tag::ServerOwned) {
-                return child.type == Tag::ServerScalar;
+            if (child.type != Tag::FormalOwned) {
+                return child.type == Tag::FormalScalar;
             }
             Body *value = child.owned;
             if (value->parent || value->vm != parent->vm) {
@@ -332,7 +332,7 @@ namespace ServerValues {
                 uint32_t height = 1;
                 for (size_t index = 0; value->values && index < value->length; ++index) {
                     const Value &child = value->values[index];
-                    if (child.type == Tag::ServerOwned && height <= child.owned->height) {
+                    if (child.type == Tag::FormalOwned && height <= child.owned->height) {
                         height = child.owned->height + 1;
                     }
                 }
@@ -384,7 +384,7 @@ namespace ServerValues {
          */
         bool number(const Value &value, long double &result) {
             Kind type;
-            if (!kind(value, type) || value.type != Tag::ServerScalar) {
+            if (!kind(value, type) || value.type != Tag::FormalScalar) {
                 return false;
             }
             if (signedKind(type)) {
@@ -523,7 +523,7 @@ namespace ServerValues {
      */
     bool Operations::convert(const Type &type, const Value &source, Value &result, Error &error) {
         Kind from;
-        if (!kind(source, from) || source.type != Tag::ServerScalar) {
+        if (!kind(source, from) || source.type != Tag::FormalScalar) {
             return fail(error, Error::Type);
         }
         if (type.kind == Kind::Bool) {
@@ -870,7 +870,7 @@ namespace ServerValues {
         if (type.kind != Kind::Option || !type.element) {
             return fail(error, Error::Type);
         }
-        Body *value = allocate(vm_, vm_.serverBodies_, vm_.serverBytes_, limits, type, 1, true, error);
+        Body *value = allocate(vm_, vm_.formalBodies_, vm_.formalBytes_, limits, type, 1, true, error);
         if (!value) {
             return false;
         }
@@ -897,7 +897,7 @@ namespace ServerValues {
             return fail(error, Error::Ownership);
         }
         value->values[0] = source;
-        if (source.type == Tag::ServerOwned) {
+        if (source.type == Tag::FormalOwned) {
             source.owned->parent = value;
         }
         source = Value{};
@@ -919,7 +919,7 @@ namespace ServerValues {
             || (type.kind == Kind::List && (length != 0 || !type.element))) {
             return fail(error, Error::Type);
         }
-        Body *value = allocate(vm_, vm_.serverBodies_, vm_.serverBytes_, limits, type, length,
+        Body *value = allocate(vm_, vm_.formalBodies_, vm_.formalBytes_, limits, type, length,
             type.kind == Kind::List, error);
         if (!value) {
             return false;
@@ -935,7 +935,7 @@ namespace ServerValues {
         if (!empty(result) || type.kind != Kind::Object || (type.fieldCount != 0 && !type.fields)) {
             return fail(error, Error::Type);
         }
-        Body *value = allocate(vm_, vm_.serverBodies_, vm_.serverBytes_, limits, type, type.fieldCount, true, error);
+        Body *value = allocate(vm_, vm_.formalBodies_, vm_.formalBytes_, limits, type, type.fieldCount, true, error);
         if (!value) {
             return false;
         }
@@ -956,7 +956,7 @@ namespace ServerValues {
             return fail(error, Error::Ownership);
         }
         target->values[field] = value;
-        if (value.type == Tag::ServerOwned) {
+        if (value.type == Tag::FormalOwned) {
             value.owned->parent = target;
         }
         value = Value{};
@@ -977,7 +977,7 @@ namespace ServerValues {
         if (!empty(result)) {
             return fail(error, Error::Ownership);
         }
-        Body *value = allocate(vm_, vm_.serverBodies_, vm_.serverBytes_, limits,
+        Body *value = allocate(vm_, vm_.formalBodies_, vm_.formalBytes_, limits,
             Type{Kind::String, nullptr, 0}, size, false, error);
         if (!value) {
             return false;
@@ -1002,7 +1002,7 @@ namespace ServerValues {
             || b->length > limits.maxContainerLength - a->length) {
             return fail(error, Error::Capacity);
         }
-        Body *value = allocate(vm_, vm_.serverBodies_, vm_.serverBytes_, limits, a->type,
+        Body *value = allocate(vm_, vm_.formalBodies_, vm_.formalBytes_, limits, a->type,
             a->length + b->length, false, error);
         if (!value) {
             return false;
@@ -1076,7 +1076,7 @@ namespace ServerValues {
         if (!empty(result) || &source == &result) {
             return fail(error, Error::Ownership);
         }
-        if (source.type == Tag::ServerScalar) {
+        if (source.type == Tag::FormalScalar) {
             result = source;
             error = Error::None;
             return true;
@@ -1093,10 +1093,10 @@ namespace ServerValues {
      */
     bool Operations::move(Value &source, Value &result, Error &error) {
         if (&source == &result || !empty(result)
-            || (source.type != Tag::ServerScalar && source.type != Tag::ServerOwned)) {
+            || (source.type != Tag::FormalScalar && source.type != Tag::FormalOwned)) {
             return fail(error, Error::Ownership);
         }
-        if (source.type == Tag::ServerOwned && (source.owned->parent || source.owned->vm != &vm_)) {
+        if (source.type == Tag::FormalOwned && (source.owned->parent || source.owned->vm != &vm_)) {
             return fail(error, Error::Ownership);
         }
         result = source;
@@ -1113,17 +1113,17 @@ namespace ServerValues {
         if (!empty(result) || &source == &result) {
             return fail(error, Error::Ownership);
         }
-        if (source.type == Tag::ServerScalar) {
+        if (source.type == Tag::FormalScalar) {
             return copy(source, result, error);
         }
-        if (source.type != Tag::ServerOwned || source.owned->vm != &vm_) {
+        if (source.type != Tag::FormalOwned || source.owned->vm != &vm_) {
             return fail(error, Error::Type);
         }
         Body *original = source.owned;
         if (original->height > limits.maxOwnedDepth) {
             return fail(error, Error::Capacity);
         }
-        Body *duplicate = allocate(vm_, vm_.serverBodies_, vm_.serverBytes_, limits, original->type,
+        Body *duplicate = allocate(vm_, vm_.formalBodies_, vm_.formalBytes_, limits, original->type,
             original->values ? original->capacity : original->length, original->values != nullptr, error);
         if (!duplicate) {
             return false;
@@ -1135,10 +1135,10 @@ namespace ServerValues {
         for (size_t index = 0; original->values && index < original->length; ++index) {
             const Value &child = original->values[index];
             if (empty(child) || !clone(child, duplicate->values[index], error)) {
-                destroy(duplicate, vm_.serverBodies_, vm_.serverBytes_);
+                destroy(duplicate, vm_.formalBodies_, vm_.formalBytes_);
                 return empty(child) ? fail(error, Error::Uninitialized) : false;
             }
-            if (duplicate->values[index].type == Tag::ServerOwned) {
+            if (duplicate->values[index].type == Tag::FormalOwned) {
                 duplicate->values[index].owned->parent = duplicate;
             }
         }
@@ -1152,12 +1152,12 @@ namespace ServerValues {
      * @copydoc Operations::drop
      */
     void Operations::drop(Value &value) {
-        if (value.type == Tag::ServerOwned) {
+        if (value.type == Tag::FormalOwned) {
             Body *root = value.owned;
             Body *parent = root->parent;
             value = Value{};
             value.type = Tag::Moved;
-            destroy(root, vm_.serverBodies_, vm_.serverBytes_);
+            destroy(root, vm_.formalBodies_, vm_.formalBytes_);
             if (parent) {
                 updateHeight(parent);
             }
@@ -1171,26 +1171,26 @@ namespace ServerValues {
      */
     bool Operations::replace(Value &target, Value &replacement, Value &previous, Error &error) {
         if (&target == &replacement || &target == &previous || &replacement == &previous || !empty(previous)
-            || (target.type == Tag::ServerOwned && replacement.type == Tag::ServerOwned
+            || (target.type == Tag::FormalOwned && replacement.type == Tag::FormalOwned
                 && target.owned == replacement.owned)) {
             return fail(error, Error::Ownership);
         }
         Kind type;
-        if (!kind(target, type) || (target.type == Tag::ServerOwned ? !matches(target.owned->type, replacement)
-            : replacement.type != Tag::ServerScalar || replacement.classId != target.classId)) {
+        if (!kind(target, type) || (target.type == Tag::FormalOwned ? !matches(target.owned->type, replacement)
+            : replacement.type != Tag::FormalScalar || replacement.classId != target.classId)) {
             return fail(error, Error::Type);
         }
-        Body *parent = target.type == Tag::ServerOwned ? target.owned->parent : nullptr;
+        Body *parent = target.type == Tag::FormalOwned ? target.owned->parent : nullptr;
         if ((parent && !canAttach(parent, replacement, limits.maxOwnedDepth))
-            || (!parent && replacement.type == Tag::ServerOwned && replacement.owned->parent)) {
+            || (!parent && replacement.type == Tag::FormalOwned && replacement.owned->parent)) {
             return fail(error, Error::Ownership);
         }
         previous = target;
-        if (previous.type == Tag::ServerOwned) {
+        if (previous.type == Tag::FormalOwned) {
             previous.owned->parent = nullptr;
         }
         target = replacement;
-        if (target.type == Tag::ServerOwned) {
+        if (target.type == Tag::FormalOwned) {
             target.owned->parent = parent;
         }
         replacement = Value{};
@@ -1206,7 +1206,7 @@ namespace ServerValues {
      * @copydoc Operations::copyElement
      */
     bool Operations::copyElement(const Value &source, int64_t index, Value &result, Error &error) {
-        if (source.type != Tag::ServerOwned) {
+        if (source.type != Tag::FormalOwned) {
             return fail(error, Error::Type);
         }
         Body *container = source.owned;
@@ -1230,7 +1230,7 @@ namespace ServerValues {
      * @copydoc Operations::replaceElement
      */
     bool Operations::replaceElement(Value &target, int64_t index, Value &replacement, Value &previous, Error &error) {
-        if (target.type != Tag::ServerOwned || &target == &replacement || &target == &previous || !empty(previous)) {
+        if (target.type != Tag::FormalOwned || &target == &replacement || &target == &previous || !empty(previous)) {
             return fail(error, Error::Ownership);
         }
         Body *container = target.owned;
@@ -1246,7 +1246,7 @@ namespace ServerValues {
             return fail(error, Error::Range);
         }
         if (container->type.kind == Kind::Bytes) {
-            if (replacement.type != Tag::ServerScalar || replacement.classId != static_cast<uint16_t>(Kind::Uint8)
+            if (replacement.type != Tag::FormalScalar || replacement.classId != static_cast<uint16_t>(Kind::Uint8)
                 || &replacement == &previous) {
                 return fail(error, Error::Type);
             }
@@ -1266,7 +1266,7 @@ namespace ServerValues {
         if (!replace(container->values[index], replacement, previous, error)) {
             return false;
         }
-        if (container->values[index].type == Tag::ServerOwned) {
+        if (container->values[index].type == Tag::FormalOwned) {
             container->values[index].owned->parent = container;
         }
         updateHeight(container);
@@ -1292,8 +1292,8 @@ namespace ServerValues {
             const size_t growth = container->capacity == 0 ? 1
                 : container->capacity < remaining ? container->capacity : remaining;
             const size_t capacity = container->capacity + growth;
-            if (vm_.serverBytes_ > limits.maxOwnedBytes
-                || capacity > (limits.maxOwnedBytes - vm_.serverBytes_) / sizeof(Value)) {
+            if (vm_.formalBytes_ > limits.maxOwnedBytes
+                || capacity > (limits.maxOwnedBytes - vm_.formalBytes_) / sizeof(Value)) {
                 return fail(error, Error::Capacity);
             }
             Value *values = new (std::nothrow) Value[capacity]{};
@@ -1308,10 +1308,10 @@ namespace ServerValues {
             container->values = values;
             container->capacity = capacity;
             container->charge += extra;
-            vm_.serverBytes_ += extra;
+            vm_.formalBytes_ += extra;
         }
         container->values[container->length++] = value;
-        if (value.type == Tag::ServerOwned) {
+        if (value.type == Tag::FormalOwned) {
             value.owned->parent = container;
         }
         value = Value{};
@@ -1336,7 +1336,7 @@ namespace ServerValues {
         result = last;
         last = Value{};
         --container->length;
-        if (result.type == Tag::ServerOwned) {
+        if (result.type == Tag::FormalOwned) {
             result.owned->parent = nullptr;
         }
         updateHeight(container);
@@ -1373,7 +1373,7 @@ namespace ServerValues {
         output->length = container->length;
         if (container->length != 0) {
             output->values[0] = container->values[0];
-            if (output->values[0].type == Tag::ServerOwned) {
+            if (output->values[0].type == Tag::FormalOwned) {
                 output->values[0].owned->parent = output;
             }
             container->values[0] = Value{};
@@ -1399,7 +1399,7 @@ namespace ServerValues {
         result = container->values[0];
         container->values[0] = Value{};
         container->length = 0;
-        if (result.type == Tag::ServerOwned) {
+        if (result.type == Tag::FormalOwned) {
             result.owned->parent = nullptr;
         }
         updateHeight(container);
@@ -1426,7 +1426,7 @@ namespace ServerValues {
             error = Error::None;
             return true;
         }
-        if (vm_.serverBytes_ > limits.maxOwnedBytes || count > limits.maxOwnedBytes - vm_.serverBytes_) {
+        if (vm_.formalBytes_ > limits.maxOwnedBytes || count > limits.maxOwnedBytes - vm_.formalBytes_) {
             return fail(error, Error::Capacity);
         }
         uint8_t *data = new (std::nothrow) uint8_t[count]{};
@@ -1438,7 +1438,7 @@ namespace ServerValues {
         }
         delete[] container->data;
         const size_t extra = count - container->capacity;
-        vm_.serverBytes_ += extra;
+        vm_.formalBytes_ += extra;
         container->charge += extra;
         container->data = data;
         container->length = count;
@@ -1521,22 +1521,22 @@ namespace ServerValues {
 }
 
 /**
- * @brief 外部の型表を読まず、サーバー本体を全て解放する。親子は一覧に一回ずつ存在する。
+ * @brief 外部の型表を読まず、Formal本体を全て解放する。親子は一覧に一回ずつ存在する。
  */
-void BytecodeVM::clearServerValues() {
-    while (serverBodies_) {
-        ServerValues::Body *value = serverBodies_;
-        serverBodies_ = value->next;
+void BytecodeVM::clearFormalValues() {
+    while (formalBodies_) {
+        FormalValues::Body *value = formalBodies_;
+        formalBodies_ = value->next;
         delete[] value->values;
         delete[] value->data;
         delete value;
     }
-    serverBytes_ = 0;
+    formalBytes_ = 0;
 }
 
 /**
  * @copydoc BytecodeVM::~BytecodeVM
  */
 BytecodeVM::~BytecodeVM() {
-    clearServerValues();
+    clearFormalValues();
 }

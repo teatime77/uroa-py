@@ -18,7 +18,7 @@ import type { PythonLanguageProfile } from "./syntax.js";
 
 /** 構文解析の指定。省略時は既存教材のstandardを維持する。 */
 export interface PythonParseOptions {
-    /** serverの指定は追加構文を読むためのもので、実行APIを有効にしない。 */
+    /** formalの指定は追加構文を読むためのもので、実行APIを有効にしない。 */
     profile?: PythonLanguageProfile;
 }
 
@@ -279,14 +279,14 @@ export class Parser {
         if (this.isToken("import") || this.isToken("from")) {
             return this.readImport();
         }
-        if (this.profile === "server" && this.token.typeTkn === TokenType.identifier
+        if (this.profile === "formal" && this.token.typeTkn === TokenType.identifier
             && this.tokenIs(this.tokens[this.tokenPos + 1], ":")) {
             return this.readTypedDeclaration();
         }
         return this.at(new CallStatement(this.parseAssignment()), position);
     }
 
-    /** 名前・型・任意の初期値を読み、初期値なしをundefinedとして保持する。serverからだけ呼ぶ。 */
+    /** 名前・型・任意の初期値を読み、初期値なしをundefinedとして保持する。formalからだけ呼ぶ。 */
     private readTypedDeclaration(): TypedDeclarationStatement {
         const position = this.token.charPos;
         const name = this.readName();
@@ -459,14 +459,14 @@ export class Parser {
     }
 
     /**
-     * 型名と、serverの場合は入れ子の型引数を読む。値の添字Appは作らない。
+     * 型名と、formalの場合は入れ子の型引数を読む。値の添字Appは作らない。
      * standardは従来の単純名だけを受理する。未知の型名と引数個数は意味解析で診断する。
      */
     private readAnnotation(): TypeExpression {
         const position = this.token.charPos;
         const name = this.isToken("None") ? this.readText() : this.readName();
         const argumentsList: TypeExpression[] = [];
-        if (this.profile === "server" && this.match("[")) {
+        if (this.profile === "formal" && this.match("[")) {
             if (this.isToken("]")) {
                 this.fail("型引数を空にはできません");
             }
@@ -866,7 +866,7 @@ export class Parser {
  * ソース文字列からPython用Moduleを作る入口。
  *
  * 構文解析後の名前解決・型推論とimportなしのdevice API利用はsemantic.tsが担当する。
- * options省略時は既存のstandard。serverはserver-semantic.tsの宣言解析へ渡し、実行経路へ渡さない。
+ * options省略時は既存のstandard。formalはformal-semantic.tsの宣言解析へ渡し、実行経路へ渡さない。
  * 型注釈も通常のASTとして親参照と元位置を持ち、toString()でソースへ再生成できる。
  */
 export function parsePython(text: string, options: PythonParseOptions = {}): Module {
