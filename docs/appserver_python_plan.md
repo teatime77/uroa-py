@@ -1,6 +1,6 @@
 # アプリサーバーに向けたPythonの修正計画
 
-2026年12月5日。状態：メモリ管理仕様に合わせた実装前の修正計画。
+2026年12月5日。状態：メモリ管理仕様に合わせた修正計画。1-Aと1-Bのコードを反映し、ビルド・実行確認は未実施。
 
 [アプリサーバー開発仕様](appserver_design.md)を基に、現行のPython解析器・バイトコード生成器・C++ VMとの差分と修正順序を整理する。メモリ管理は[メモリ管理仕様・実装計画](appserver_memory_model.md)を優先し、「単一所有権の森＋スコープ付き借用＋世代番号付き弱参照」に従う。型の表記は同仕様のBorrow／MutBorrow、list／bytes、WeakRef／ObjectIDへ統一する。
 
@@ -16,7 +16,7 @@
 | 2 | PythonからRustソースを生成し、Rustで実行 | 第1段階で受理したPythonからSafe Rustを生成する。計算結果・弱参照の有効性・エラー・副作用の順序をVMと比較できる。 |
 | 3 | Pythonでアプリサーバーを記述し、Rustで実行 | DB本体・RPC・認証・業務処理を段階的に実装し、OS・通信・暗号・同期等を限定したRust APIへ接続する。 |
 
-今回の成果物はこの修正計画だけであり、処理系・VM・サーバーの実装、テスト追加、ビルドは行わない。後述の検証項目は今後の実装の完了条件であり、実施結果ではない。新規の模擬テストは別途指示があるまで追加・実行しない。
+本書は修正計画と段階別の進捗を記録する。実装済みの範囲は第7節、対応するソースは第8節に示す。後述の検証項目は今後の完了条件であり、実施結果ではない。新規の模擬テストは別途指示があるまで追加・実行しない。
 
 ## 2. 現行実装を確認した結果
 
@@ -323,7 +323,11 @@ Rustの構文へ置換する前に、次の観測可能な動作を固定する�
 | 1-E | for／range、限定したtry／except／raise・assert、組込みwithの脱出処理を追加する。 | ループ・分岐・早期return・エラーを含む全経路で借用終了・drop・ハンドル失効を規定し、VMで実行できる。 |
 | 1-F | 静的モジュール分割、ObjectIDとサーバーAPIの型・所有・エラー・effectsの宣言を整備する。 | 複数ファイルの小さい処理例を解決・実行でき、WeakRefとObjectIDを混同しない。実OS資源やDBへの未接続APIを実行可能と表示しない。 |
 
-1-Aのコードは[公開入口](../web/diagram/ts/python/server-language.ts)、[構文木](../web/diagram/ts/python/syntax.ts)、[構文解析](../web/diagram/ts/python/parser.ts)、[宣言解析](../web/diagram/ts/python/server-semantic.ts)へ反映した。宣言専用のserver-language.d.tsは実装へ置き換えた。出力を生成しないTypeScript型チェックは成功した。ビルド・実行確認は未実施であり、1-B以降の本体の型・所有権検査と実行機能は未実装である。
+1-Aのコードは[公開入口](../web/diagram/ts/python/server-language.ts)、[構文木](../web/diagram/ts/python/syntax.ts)、[構文解析](../web/diagram/ts/python/parser.ts)、[宣言解析](../web/diagram/ts/python/server-semantic.ts)へ反映した。宣言専用のserver-language.d.tsは実装へ置き換えた。
+
+1-Bの宣言専用server-stage-1b.d.tsを[実装の入口](../web/diagram/ts/python/server-stage-1b.ts)へ置き換え、[型・操作表](../web/diagram/ts/python/server-types.ts)、[本体解析](../web/diagram/ts/python/server-body.ts)、[所有権・初期化検査](../web/diagram/ts/python/ownership.ts)を追加した。共通VMの[値操作](../runtime/vm/src/server_values.cpp)を実装し、明示的なVMソース一覧へ追加した。APIの具体的な契約はこれらのソースコメントを正本とする。
+
+出力を生成しないTypeScript型チェック（Web本体・DL CLI）は成功した。C++を含むビルド、実行・ブラウザー・通信・実機確認、新規の模擬テストは未実施。1-C以降の借用・ストア・例外構文の検査、およびサーバー用コード生成・命令への接続は未実装であり、1-Bの結果は実行可能なプログラムではない。
 
 1-Bからメモリ操作の中間表現と成功・失敗の契約を導入し、1-C〜1-Eで借用・弱参照・全脱出経路への対応を揃える。検査未完成の中間成果物はサーバー用の正式実行入口として公開しない。
 
@@ -364,10 +368,12 @@ DBスキーマやRPC公開指定の記法は、この段階の別計画で決め
 | [parser.ts](../web/diagram/ts/python/parser.ts) | `readAnnotation()`、`readFn()`、`readClass()`、`readSimpleStatement()`等を拡張。 |
 | [semantic.ts](../web/diagram/ts/python/semantic.ts) | 型・関数署名・クラス解決、サーバー用APIの選択。`annotationType()`、`assignment()`、`call()`、`statement()`、`resolvePython()`等が接点。 |
 | [server-language.ts](../web/diagram/ts/python/server-language.ts)、[server-semantic.ts](../web/diagram/ts/python/server-semantic.ts) | 1-Aの公開入口と宣言・署名解析。構文・型注釈だけを解析し、コード生成可能な結果とは区別する。 |
-| `web/diagram/ts/python/ownership.ts`（新規案） | 型解決後の所有・借用・初期化・移動・drop・逸脱の検査。ソース位置と呼出し署名を使い、M1〜M5・M9を中心に検査する。VMのスロット配置へ依存しない。 |
-| `web/diagram/ts/python/memory-ir.ts`（新規案） | 少数のメモリ操作、借用範囲、所有先、ガード、成功・失敗時の契約とeffectsを保持する型付き中間表現。 |
+| [server-stage-1b.ts](../web/diagram/ts/python/server-stage-1b.ts)、[server-body.ts](../web/diagram/ts/python/server-body.ts) | 1-Bの公開入口と本体の型・変数・組込み操作の解決。 |
+| [ownership.ts](../web/diagram/ts/python/ownership.ts) | 1-Bの所有・初期化・移動・dropと分岐・反復の検査。借用・ガード寿命の検査は1-Cで追加する。VMのスロット配置へ依存しない。 |
+| [server-types.ts](../web/diagram/ts/python/server-types.ts) | 型付き解析結果と少数のメモリ操作、所有先、成功・失敗時の解放契約。memory-ir.tsの配置案をここへまとめ、後続段階で借用範囲・ガード・effectsを加える。 |
 | [bytecode.ts](../web/diagram/ts/python/bytecode.ts) | VMで実行する追加型・演算・制御構文と、move／clone／drop・借用終了・弱参照操作を生成。通常の`generateBytecode()`等の意味を保つ。 |
 | [bytecode_vm.h](../runtime/vm/include/bytecode_vm.h)、[bytecode_vm.cpp](../runtime/vm/src/bytecode_vm.cpp) | 追加値・ストア・WeakRef・drop・エラー捕捉・with脱出。`Value`、`Frame`、`call()`／`ret()`等への影響を確認。サーバー用の論理的な生存判定をGCから分離。 |
+| [server_values.h](../runtime/vm/include/server_values.h)、[server_values.cpp](../runtime/vm/src/server_values.cpp) | 1-Bの共通VMの値・検査付き数値演算・所有コンテナ操作と解放。既存GC本体および既存バイトコード形式とは区別する。 |
 | [bytecode_heap.h](../runtime/vm/include/bytecode_heap.h)、[bytecode_heap.cpp](../runtime/vm/src/bytecode_heap.cpp) | 必要な追加コンテナの保持・探索。通常VMのGCを保持する。WeakRefを所有辺やGCの根としてたどらない。Rust側のアロケータへ転用しない。 |
 | [bytecode_format.h](../runtime/vm/include/bytecode_format.h)、[bytecode_validation.cpp](../runtime/vm/src/bytecode_validation.cpp)、[debug-info.ts](../web/diagram/ts/python/debug-info.ts) | 値・命令・形式を変える場合の形式検証、版、配置、診断への追従。関連する各ホストも確認する。 |
 | `web/diagram/ts/python/server-api.ts`（新規案） | Borrow／MutBorrow、list／bytes、WeakRef／ObjectID、型付きストアとガードの宣言。各APIの所有・借用・失敗・effectsを記述。既存の機器API定義とは役割を分ける。 |
@@ -377,7 +383,7 @@ DBスキーマやRPC公開指定の記法は、この段階の別計画で決め
 | `platforms/server/`（新規案） | 第2段階の最小Rust実行先と、第3段階のOS・通信接続。プラットフォーム依存処理を共通C++ VMへ入れない。 |
 | `platforms/server/src/store.rs`（新規案） | Safe Rustの型付きスロットストア、ハンドルの検査・失効・再利用禁止。M6・M7を実行時に保証する。 |
 
-所有権規則の複数ファイル間の契約は、実装時には`ownership.ts`の解析入口と結果型、操作の事前・事後条件は`memory-ir.ts`の対応する宣言の近くへまとめる。型の契約は型定義、バイトコードの契約は生成器・形式の宣言、APIの契約は正本の宣言の近くへ置く。本書はメモリ管理仕様に従う実装順序と未解決事項の記録として残す。
+所有権規則の複数ファイル間の契約は`ownership.ts`の解析入口と`server-types.ts`の結果型、操作の事前・事後条件は対応する宣言の近くへまとめる。型の契約は型定義、バイトコードの契約は生成器・形式の宣言、APIの契約は正本の宣言の近くへ置く。本書はメモリ管理仕様に従う実装順序と未解決事項の記録として残す。
 
 機器APIを変更する場合は`web/diagram/python/device.pyi`と生成器を修正し、生成物を手編集しない。サーバー機能追加だけを理由に機器APIや既存RPCの番号を変更しない。
 

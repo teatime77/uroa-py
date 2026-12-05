@@ -1,0 +1,721 @@
+/** serverの1-Bの所有権・初期化を検査し、元のASTと一組の所有操作・終了処理を作る。 */
+import {
+    AbstractSyntaxNode, App, BlockStatement, CallStatement, Fn, IfStatement, KeywordArgument,
+    Module, RefVar, ReturnStatement, Statement, Term, TypedDeclarationStatement, WhileStatement, indexOpr
+} from "./syntax.js";
+import { analyzeServerDeclarations } from "./server-semantic.js";
+import type { ServerFunctionSignature, ServerType } from "./server-semantic.js";
+import type { PythonDiagnostic } from "./semantic.js";
+import { analyzeServerBodies } from "./server-body.js";
+import { canCloneServerType, getServerValueMode } from "./server-types.js";
+import type {
+    ServerBodyAnalysis, ServerFlowState, ServerMemoryOperation, ServerOwnershipAnalysis,
+    ServerPlace, ServerTemporary, ServerValueState, ServerVariable
+} from "./server-types.js";
+
+/** 更新可能な解析中のフロー。結果に渡す際は各状態をコピーする。 */
+type Flow = Map<ServerVariable | ServerTemporary, ServerValueState>;
+
+/** CopyなOptionもVMでは独立した本体を持つため解放する。Rust生成時は不要なdropを省ける。 */
+function needsDrop(type: ServerType): boolean {
+    return getServerValueMode(type) === "owned" || type.kind === "option";
+}
+
+/** 集合や状態を分岐間で共有して書き換えない。 */
+function copyFlow(state: ServerFlowState): Flow {
+    return new Map([...state].map(([root, value]) => [root, { ...value, initializedFields: new Set(value.initializedFields) }]));
+}
+
+/** 同じ有限の抽象状態に収束したか比較する。数値そのものをループ解析の状態にしない。 */
+function sameFlow(left: ServerFlowState, right: ServerFlowState): boolean {
+    if (left.size !== right.size) {
+        return false;
+    }
+    for (const [root, value] of left) {
+        const other = right.get(root);
+        if (other === undefined || value.availability !== other.availability || value.option !== other.option
+            || value.initializedFields.size !== other.initializedFields.size
+            || [...value.initializedFields].some(field => !other.initializedFields.has(field))
+            || (value.optionFields?.size ?? 0) !== (other.optionFields?.size ?? 0)
+            || [...value.optionFields ?? []].some(([path, fact]) => other.optionFields?.get(path) !== fact)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * 所有する根と一時値を追跡する。借用引数の本体は所有せず、競合・寿命の証明は1-Cに残す。
+ * 入出力は型付きASTの評価順に対応する。組込みの内部のallocate等はその呼出しの所有効果であり、
+ * 後段は同じ確保を二度実行しない。ここから既存のバイトコード生成器へは接続しない。
+ */
+export class ServerOwnershipChecker {
+    /** 全段階の診断。 */
+    private readonly diagnostics: PythonDiagnostic[];
+    /** 各ノードの直前・正常終了後の状態。 */
+    private readonly before = new Map<AbstractSyntaxNode, ServerFlowState>();
+    private readonly after = new Map<AbstractSyntaxNode, ServerFlowState>();
+    /** 所有効果と正常・異常終了時の解放。 */
+    private readonly operations = new Map<AbstractSyntaxNode, ServerMemoryOperation[]>();
+    private readonly normalCleanup = new Map<AbstractSyntaxNode, readonly ServerMemoryOperation[]>();
+    private readonly errorCleanup = new Map<AbstractSyntaxNode, readonly ServerMemoryOperation[]>();
+    /** ループのbreak/continueの経路。 */
+    private readonly loops: { breaks: Flow[]; continues: Flow[] }[] = [];
+    /** 現在の関数。 */
+    private signature: ServerFunctionSignature | undefined;
+    /** 呼出し元へ返す根を、関数内の正常終了処理から除外する。 */
+    private readonly returnRoots = new Map<ReturnStatement, ServerTemporary>();
+    /** 置換で取り出して捨てる古い値。元の代入式のNone型とは区別する。 */
+    private readonly discardedRoots = new Map<App, ServerTemporary>();
+    /** ループの再解析で操作表を重複生成しない。検査自体は繰り返す。 */
+    private emitEnabled = true;
+    /** 本体解析の一時値と重ならない追加スロット番号。 */
+    private nextTemporaryId: number;
+
+    /** 本体解析の診断を引き継ぐ。 */
+    constructor(private readonly body: ServerBodyAnalysis) {
+        this.diagnostics = [...body.diagnostics];
+        this.nextTemporaryId = body.temporaries.size;
+    }
+
+    /** 所有権・初期化を検査する。診断なしでも借用検査・実行接続は未完了。 */
+    analyze(): ServerOwnershipAnalysis {
+        if (this.diagnostics.length === 0) {
+            const declarations = this.body.declarations;
+            this.checkScope(declarations.module, declarations.module.block);
+            for (const signature of declarations.functions.values()) {
+                this.signature = signature;
+                this.checkScope(signature.declaration, signature.declaration.block);
+            }
+            for (const owner of declarations.classes.values()) {
+                if (owner.fields.size !== 0 && !owner.methods.has("__init__")) {
+                    this.fail(owner.declaration, "フィールドを初期化する__init__が必要です");
+                }
+                for (const signature of owner.methods.values()) {
+                    this.signature = signature;
+                    this.checkScope(signature.declaration, signature.declaration.block);
+                }
+            }
+        }
+        this.diagnostics.sort((a, b) => a.charPos - b.charPos);
+        return { profile: "server", phase: "ownership", body: this.body, before: this.before, after: this.after,
+            memory: { operations: this.operations, normalCleanup: this.normalCleanup, errorCleanup: this.errorCleanup },
+            diagnostics: this.diagnostics };
+    }
+
+    /** 同じ反復で同じ問題を何度も報告しない。 */
+    private fail(node: AbstractSyntaxNode, message: string): void {
+        if (!this.diagnostics.some(diagnostic => diagnostic.node === node && diagnostic.message === message)) {
+            this.diagnostics.push({ node, charPos: node.charPos, message });
+        }
+    }
+
+    /** 初期化済みの型の状態。構築中のselfだけは空のフィールド集合から開始する。 */
+    private available(type: ServerType, constructing = false): ServerValueState {
+        const target = type.kind === "borrow" || type.kind === "mutBorrow" ? type.target : type;
+        return { availability: "available", option: "unknown", initializedFields: new Set(!constructing && target.kind === "class"
+            ? this.body.declarations.classes.get(target.declaration.name)?.fields.keys() ?? [] : []) };
+    }
+
+    /** 引数は利用可能、局所変数は未初期化として開始する。 */
+    private checkScope(scope: Fn | Module, block: BlockStatement): void {
+        const state: Flow = new Map();
+        for (const variable of this.body.variables.get(scope)?.values() ?? []) {
+            const parameter = scope instanceof Fn && scope.args.some(argument => argument === variable.declaration);
+            const constructing = this.signature?.kind === "constructor" && variable.name === "self";
+            state.set(variable, parameter ? this.available(variable.type, constructing)
+                : { availability: "uninitialized", option: "unknown", initializedFields: new Set() });
+        }
+        const result = this.checkBlock(block, state);
+        if (result !== undefined) {
+            this.checkConstructor(block, result);
+            this.normalCleanup.set(scope, this.cleanup(scope, result, true));
+        }
+    }
+
+    /** 元の全ての到達経路で使用可能な値だけを使用可能に保つ。 */
+    private mergeStates(states: readonly ServerFlowState[]): Flow {
+        const result: Flow = new Map();
+        const roots = new Set(states.flatMap(state => [...state.keys()]));
+        for (const root of roots) {
+            const values = states.map(state => state.get(root) ?? { availability: "uninitialized" as const,
+                option: "unknown" as const, initializedFields: new Set<string>() });
+            const first = values[0];
+            result.set(root, { availability: values.every(value => value.availability === first.availability)
+                ? first.availability : "maybeUnavailable", option: values.every(value => value.option === first.option) ? first.option : "unknown",
+                initializedFields: new Set([...first.initializedFields].filter(field => values.every(value => value.initializedFields.has(field)))),
+                optionFields: new Map([...first.optionFields ?? []].filter(([path, fact]) => values.every(value => value.optionFields?.get(path) === fact))) });
+        }
+        return result;
+    }
+
+    /** 順次処理し、return/break/continue後の到達不能な文を所有操作へ変換しない。 */
+    private checkBlock(block: BlockStatement, state: Flow): Flow | undefined {
+        let current: Flow | undefined = state;
+        for (const statement of block.statements) {
+            if (current === undefined) {
+                break;
+            }
+            this.before.set(statement, copyFlow(current));
+            current = this.statement(statement, current);
+            if (current !== undefined) {
+                this.releaseTemporaries(statement, current);
+                this.after.set(statement, copyFlow(current));
+            }
+        }
+        return current;
+    }
+
+    /** 所有する値だけを逆順に破棄する。未初期化・移動済みは条件付きで除外する。 */
+    private cleanup(node: AbstractSyntaxNode, state: ServerFlowState, normal = false): readonly ServerMemoryOperation[] {
+        const result: ServerMemoryOperation[] = [];
+        for (const [root] of [...state].reverse()) {
+            if (!needsDrop(root.type)) {
+                continue;
+            }
+            if (normal && ((this.signature?.kind === "constructor" && "name" in root && root.name === "self")
+                || [...this.returnRoots.values()].includes(root as ServerTemporary))) {
+                continue;
+            }
+            result.push({ node, kind: "drop", input: { root, path: [], type: root.type }, ifAvailable: true });
+        }
+        return result;
+    }
+
+    /** 完全な式を評価し終えたら、変数へ移していない所有一時値を解放する。 */
+    private releaseTemporaries(node: AbstractSyntaxNode, state: Flow): void {
+        const operations = this.normalCleanup.get(node) ?? [];
+        const added: ServerMemoryOperation[] = [];
+        for (const [root, value] of [...state].reverse()) {
+            if ("expression" in root && ![...this.returnRoots.values()].includes(root)
+                && needsDrop(root.type) && value.availability !== "moved" && value.availability !== "uninitialized") {
+                added.push({ node, kind: "drop", input: { root, path: [], type: root.type }, ifAvailable: true });
+                state.set(root, { availability: "moved", option: "unknown", initializedFields: new Set() });
+            }
+        }
+        if (this.emitEnabled && added.length !== 0) {
+            this.normalCleanup.set(node, [...operations, ...added]);
+        }
+    }
+
+    /** 操作の直前の所有者を記録する。操作失敗時の解放はこの状態を基準にする。 */
+    private emit(operation: ServerMemoryOperation, state: ServerFlowState): void {
+        if (this.emitEnabled) {
+            const operations = this.operations.get(operation.node) ?? [];
+            operations.push(operation);
+            this.operations.set(operation.node, operations);
+            this.errorCleanup.set(operation.node, this.cleanup(operation.node, state));
+        }
+    }
+
+    /** フィールドを使う前に、そのフィールドが構築済みかも検査する。 */
+    private read(place: ServerPlace, node: AbstractSyntaxNode, state: ServerFlowState, writing = false): void {
+        const value = state.get(place.root);
+        if (value?.availability !== "available") {
+            this.fail(node, "未初期化・移動済み、または一部経路で使用不可の値です");
+            return;
+        }
+        let type = place.root.type;
+        if (type.kind === "borrow" || type.kind === "mutBorrow") {
+            type = type.target;
+        }
+        for (const [index, part] of place.path.entries()) {
+            if (type.kind === "option" && part.kind === "field" && part.name === "value") {
+                if (this.optionFact({ ...place, path: place.path.slice(0, index), type }, state) !== "some") {
+                    this.fail(node, "Optionの内容を使う前にSomeであることを検査してください");
+                }
+                type = type.target;
+            }
+            else if (type.kind === "class" && part.kind === "field") {
+                type = this.body.declarations.classes.get(type.declaration.name)?.fields.get(part.name)?.type ?? { kind: "error" };
+            }
+            else if (type.kind === "list" && part.kind === "item") {
+                type = type.target;
+            }
+        }
+        if (this.signature?.kind === "constructor" && "name" in place.root && place.root.name === "self") {
+            const first = place.path[0];
+            if (first?.kind === "field" && (!writing || place.path.length !== 1) && !value.initializedFields.has(first.name)) {
+                this.fail(node, `未初期化のフィールドです: ${first.name}`);
+            }
+            if (first === undefined && !writing) {
+                this.checkConstructor(node, state);
+            }
+        }
+    }
+
+    /** 添字を含まない固定フィールド経路だけを識別する。フィールド名にドットは含まれない。 */
+    private fieldKey(place: ServerPlace): string | undefined {
+        return place.path.every(part => part.kind === "field")
+            ? place.path.map(part => part.kind === "field" ? part.name : "").join(".") : undefined;
+    }
+
+    /** 根または固定フィールドのOptionの検査結果を読む。 */
+    private optionFact(place: ServerPlace, state: ServerFlowState): "some" | "none" | "unknown" {
+        const key = this.fieldKey(place);
+        const value = state.get(place.root);
+        return key === "" ? value?.option ?? "unknown" : key === undefined ? "unknown" : value?.optionFields?.get(key) ?? "unknown";
+    }
+
+    /** 更新した場所以下の検査結果を無効化し、判明している新しいOptionの状態を設定する。 */
+    private updateFacts(place: ServerPlace, state: Flow, fact: "some" | "none" | "unknown" = "unknown"): void {
+        const value = state.get(place.root);
+        if (value === undefined) {
+            return;
+        }
+        const key = this.fieldKey(place);
+        const fields = new Map([...value.optionFields ?? []].filter(([path]) => key !== undefined && key !== ""
+            && path !== key && !path.startsWith(`${key}.`)));
+        if (key !== undefined && key !== "" && fact !== "unknown") {
+            fields.set(key, fact);
+        }
+        state.set(place.root, { ...value, option: key === "" ? fact : value.option, optionFields: fields });
+    }
+
+    /** フィールドのアドレス評価では本体全体を外へ渡したことにしない。 */
+    private address(term: Term, state: Flow, writing = false): ServerPlace | undefined {
+        const place = this.body.places.get(term);
+        if (term instanceof App && (term.fncName === "." || term.fncName === indexOpr)) {
+            const base = term.args[0];
+            if (this.body.places.has(base) && base instanceof App) {
+                this.address(base, state);
+            }
+            else if (!this.body.places.has(base)) {
+                this.evaluate(base, state);
+            }
+            if (term.fncName === indexOpr) {
+                this.evaluate(term.args[1], state);
+            }
+        }
+        if (place !== undefined) {
+            this.read(place, term, state, writing);
+        }
+        return place;
+    }
+
+    /** 評価した式を所有する一時スロット。 */
+    private temporary(term: Term): ServerPlace {
+        const root = this.body.temporaries.get(term)!;
+        return { root, path: [], type: root.type };
+    }
+
+    /** 元の親を穴あきにする一般的な部分移動を禁止する。 */
+    private checkMove(source: ServerPlace, output: ServerPlace, node: AbstractSyntaxNode, state: Flow): void {
+        this.read(source, node, state);
+        if (source.path.length !== 0 || getServerValueMode(source.type) === "borrowed") {
+            this.fail(node, "フィールド・要素・借用から直接moveできません。replace/pop/takeを使ってください");
+            return;
+        }
+        if (source.root === output.root && output.path.length !== 0) {
+            this.fail(node, "自分の部分木へ所有権を移すことはできません");
+            return;
+        }
+        this.emit({ node, kind: "move", input: source, output }, state);
+        state.set(output.root, { ...state.get(source.root)!, initializedFields: new Set(state.get(source.root)!.initializedFields) });
+        state.set(source.root, { availability: "moved", option: "unknown", initializedFields: new Set() });
+    }
+
+    /** 既存の所有値は明示的なmove/cloneなしに新しい所有先へ入れない。 */
+    private consume(term: Term, output: ServerPlace, state: Flow): void {
+        this.evaluate(term, state);
+        const source = this.body.places.get(term);
+        const type = this.body.types.get(term)!;
+        if (source !== undefined && getServerValueMode(type) === "owned") {
+            this.fail(term, "所有値の受渡しにはmoveまたはcloneを明示してください");
+            return;
+        }
+        const input = source ?? this.temporary(term);
+        if (input.root === output.root && input.path.length === 0 && output.path.length === 0) {
+            return;
+        }
+        if (getServerValueMode(type) === "borrowed") {
+            this.fail(term, "借用値の受渡し・保存の検査は1-Cで対応します");
+            return;
+        }
+        if (getServerValueMode(output.type) === "owned") {
+            this.checkMove(input, output, term, state);
+        }
+        else {
+            this.emit({ node: term, kind: "copy", input, output }, state);
+            state.set(output.root, { ...this.available(output.type), option: this.optionFact(input, state) });
+        }
+    }
+
+    /** 根への格納。ループの初回が未初期化でも、後続反復の古い所有値を条件付きで破棄する。 */
+    private storeRoot(input: ServerPlace, output: ServerPlace, node: AbstractSyntaxNode, state: Flow): void {
+        if (needsDrop(output.type)) {
+            this.emit({ node, kind: "drop", input: output, ifAvailable: true }, state);
+            this.checkMove(input, output, node, state);
+        }
+        else {
+            this.emit({ node, kind: "copy", input, output }, state);
+            state.set(output.root, { ...state.get(input.root)!, initializedFields: new Set(state.get(input.root)!.initializedFields) });
+        }
+    }
+
+    /** 式をソース順に評価し、根を共有しない形で所有効果を記録する。 */
+    private evaluate(term: Term, state: Flow): void {
+        this.before.set(term, copyFlow(state));
+        const output = this.temporary(term);
+        if (term instanceof RefVar) {
+            const place = this.body.places.get(term);
+            if (place !== undefined) {
+                this.read(place, term, state);
+            }
+        }
+        else if (term instanceof App && (term.fncName === "." || term.fncName === indexOpr)) {
+            this.address(term, state);
+        }
+        else if (term instanceof App && (term.fncName === "and" || term.fncName === "or")) {
+            this.evaluate(term.args[0], state);
+            const skipped = copyFlow(state);
+            const evaluated = copyFlow(state);
+            this.refine(term.args[0], term.fncName === "and", evaluated);
+            this.evaluate(term.args[1], evaluated);
+            const merged = this.mergeStates([skipped, evaluated]);
+            state.clear();
+            for (const [root, value] of merged) {
+                state.set(root, value);
+            }
+        }
+        else if (term instanceof App && this.body.calls.has(term)) {
+            this.call(term, state);
+        }
+        else if (term instanceof App && !this.body.integerLiterals.has(term)) {
+            for (const argument of term.args) {
+                this.evaluate(argument, state);
+            }
+        }
+        if (this.emitEnabled && !this.errorCleanup.has(term)) {
+            this.errorCleanup.set(term, this.cleanup(term, state));
+        }
+        if (!this.body.places.has(term) && (!(term instanceof App) || !this.body.calls.has(term) || !state.has(output.root))) {
+            state.set(output.root, this.available(output.type));
+            if (needsDrop(output.type)) {
+                this.emit({ node: term, kind: "allocate", type: output.type, output }, state);
+            }
+        }
+        if (term instanceof RefVar && term.name === "None" && output.type.kind === "option") {
+            state.set(output.root, { ...this.available(output.type), option: "none" });
+        }
+        this.after.set(term, copyFlow(state));
+    }
+
+    /** 組込みと関数の入力を評価し、所有値の移転・Optionの無効化を扱う。 */
+    private call(app: App, state: Flow): void {
+        const call = this.body.calls.get(app)!;
+        const output = this.temporary(app);
+        const member = app.fncName === "()" && app.args[0] instanceof App && app.args[0].fncName === "." ? app.args[0] : undefined;
+        const receiver = member?.args[0];
+        const args = member === undefined ? app.args : app.args.slice(1);
+        if (receiver !== undefined) {
+            if (this.body.places.has(receiver)) {
+                this.address(receiver, state);
+            }
+            else {
+                this.evaluate(receiver, state);
+            }
+        }
+        if (call.kind === "builtin") {
+            const operation = call.operation;
+            if (operation === "move" || operation === "clone" || operation === "drop") {
+                const source = this.address(args[0], state) ?? this.temporary(args[0]);
+                if (!this.body.places.has(args[0])) {
+                    this.evaluate(args[0], state);
+                }
+                if (operation === "move") {
+                    this.checkMove(source, output, app, state);
+                }
+                else if (operation === "clone") {
+                    this.read(source, app, state);
+                    if (!canCloneServerType(source.type, this.body.declarations)) {
+                        this.fail(app, "この型はcloneできません");
+                    }
+                    this.emit({ node: app, kind: "clone", input: source, output }, state);
+                    state.set(output.root, { ...this.available(output.type), option: this.optionFact(source, state) });
+                }
+                else {
+                    if (source.path.length !== 0 || getServerValueMode(source.type) === "borrowed") {
+                        this.fail(app, "所有する根だけをdropできます");
+                    }
+                    this.emit({ node: app, kind: "drop", input: source, ifAvailable: false }, state);
+                    state.set(source.root, { availability: "moved", option: "unknown", initializedFields: new Set() });
+                }
+                return;
+            }
+            if (operation === "replace") {
+                const target = this.address(args[0], state);
+                this.consume(args[1], this.temporary(args[1]), state);
+                if (target !== undefined) {
+                    this.read(target, app, state);
+                    const previousFact = this.optionFact(target, state);
+                    this.emit({ node: app, kind: "replace", target, replacement: this.temporary(args[1]), previous: output }, state);
+                    this.updateFacts(target, state, this.optionFact(this.temporary(args[1]), state));
+                    state.set(this.temporary(args[1]).root, { availability: "moved", option: "unknown", initializedFields: new Set() });
+                    state.set(output.root, { ...this.available(output.type), option: previousFact });
+                }
+                return;
+            }
+            for (const [index, argument] of args.entries()) {
+                if ((operation === "read-integer" || operation === "write-integer") && (index === 2 || index === 3)) {
+                    continue;
+                }
+                if (operation === "list-append" || operation === "new-option") {
+                    this.consume(argument, this.temporary(argument), state);
+                }
+                else {
+                    this.evaluate(argument, state);
+                }
+            }
+            if (this.emitEnabled) {
+                this.errorCleanup.set(app, this.cleanup(app, state));
+            }
+            if (receiver !== undefined) {
+                const place = this.body.places.get(receiver) ?? this.temporary(receiver);
+                if (place !== undefined) {
+                    this.read(place, app, state);
+                    if (["option-take", "option-take-some"].includes(operation)) {
+                        if (operation === "option-take-some" && this.optionFact(place, state) !== "some") {
+                            this.fail(app, "take_someの前にSomeであることを検査してください");
+                        }
+                        this.emit({ node: app, kind: "take", input: place, output }, state);
+                        this.updateFacts(place, state, "none");
+                    }
+                    else if (["list-append", "list-pop"].includes(operation)) {
+                        this.updateFacts(place, state);
+                    }
+                }
+            }
+            state.set(output.root, this.available(output.type));
+            if (operation === "new-option") {
+                state.set(output.root, { ...this.available(output.type), option: args.length === 0 ? "none" : "some" });
+            }
+            if (operation === "list-append" || operation === "new-option") {
+                for (const argument of args) {
+                    state.set(this.temporary(argument).root, { availability: "moved", option: "unknown", initializedFields: new Set() });
+                }
+            }
+            return;
+        }
+        const parameters = call.kind === "function" ? call.signature.parameters.slice(member === undefined ? 0 : 1)
+            : call.signature.methods.get("__init__")?.parameters.slice(1) ?? [];
+        const transferred: ServerTemporary[] = [];
+        for (const [index, argument] of args.entries()) {
+            const expression = argument instanceof KeywordArgument ? argument.value : argument;
+            const parameter = argument instanceof KeywordArgument ? parameters.find(item => item.declaration.name === argument.name) : parameters[index];
+            if (parameter !== undefined && getServerValueMode(parameter.type) === "owned") {
+                this.consume(expression, this.temporary(expression), state);
+                transferred.push(this.body.temporaries.get(expression)!);
+            }
+            else {
+                this.evaluate(expression, state);
+            }
+        }
+        if (receiver !== undefined) {
+            this.read(this.body.places.get(receiver) ?? this.temporary(receiver), app, state);
+        }
+        if (this.emitEnabled) {
+            this.errorCleanup.set(app, this.cleanup(app, state));
+        }
+        if (call.kind === "constructor") {
+            this.emit({ node: app, kind: "allocate", type: output.type, output }, state);
+        }
+        for (const root of transferred) {
+            state.set(root, { availability: "moved", option: "unknown", initializedFields: new Set() });
+        }
+        // 関数呼出しで更新される可能性のあるOptionの事実を持ち越さない。
+        for (const [root, value] of state) {
+            state.set(root, { ...value, option: "unknown", optionFields: undefined });
+        }
+        state.set(output.root, this.available(output.type));
+    }
+
+    /** Optionのis_some()/is None/notを条件の経路に反映する。 */
+    private refine(condition: Term, truth: boolean, state: Flow): void {
+        if (!(condition instanceof App)) {
+            return;
+        }
+        if (condition.fncName === "not") {
+            this.refine(condition.args[0], !truth, state);
+            return;
+        }
+        if ((condition.fncName === "and" && truth) || (condition.fncName === "or" && !truth)) {
+            this.refine(condition.args[0], truth, state);
+            this.refine(condition.args[1], truth, state);
+            return;
+        }
+        let target: Term | undefined;
+        let some = truth;
+        const call = this.body.calls.get(condition);
+        if (call?.kind === "builtin" && call.operation === "option-is-some" && condition.args[0] instanceof App) {
+            target = condition.args[0].args[0];
+        }
+        if (condition.fncName === "<compare>" && condition.args.length === 2) {
+            const [left, right] = condition.args;
+            target = left instanceof RefVar && left.name === "None" ? right : right instanceof RefVar && right.name === "None" ? left : undefined;
+            some = condition.comparisonOperators[0] === "is not" ? truth : !truth;
+        }
+        const place = target === undefined ? undefined : this.body.places.get(target);
+        if (place !== undefined && place.type.kind === "option" && state.has(place.root)) {
+            this.updateFacts(place, state, some ? "some" : "none");
+        }
+    }
+
+    /** 全ての正常終了経路で構築中のselfのフィールドを確認する。 */
+    private checkConstructor(node: AbstractSyntaxNode, state: ServerFlowState): void {
+        if (this.signature?.kind !== "constructor") {
+            return;
+        }
+        const self = this.body.variables.get(this.signature.declaration)?.get("self");
+        const fields = this.body.declarations.classes.get(this.signature.owner!.name)?.fields;
+        if (self === undefined) {
+            return;
+        }
+        const initialized = state.get(self)?.initializedFields;
+        for (const name of fields?.keys() ?? []) {
+            if (!initialized?.has(name)) {
+                this.fail(node, `__init__の正常終了前にフィールドを初期化してください: ${name}`);
+            }
+        }
+    }
+
+    /** 分岐・反復・脱出を処理する。 */
+    private statement(statement: Statement, state: Flow): Flow | undefined {
+        if (statement instanceof TypedDeclarationStatement) {
+            if (statement.value !== undefined) {
+                const variable = [...state.keys()].find(root => "declaration" in root && root.declaration === statement)!;
+                const input = this.temporary(statement.value);
+                this.consume(statement.value, input, state);
+                this.storeRoot(input, { root: variable, path: [], type: variable.type }, statement, state);
+            }
+        }
+        else if (statement instanceof CallStatement) {
+            const app = statement.app;
+            if (app instanceof App && app.isAssignmentApp()) {
+                const target = this.body.places.get(app.args[0])!;
+                const value = app.args[1];
+                if (app.fncName !== "=") {
+                    this.address(app.args[0], state);
+                }
+                const temporary = this.temporary(value);
+                this.consume(value, temporary, state);
+                if (app.fncName === "=" && target.path.length !== 0) {
+                    this.address(app.args[0], state, true);
+                }
+                if (app.fncName !== "=") {
+                    // 数値の演算と格納は元のASTが表す。操作表にはRHS中の移動等だけを残す。
+                    if (target.path.length === 0) {
+                        state.set(target.root, this.available(target.type));
+                    }
+                    else {
+                        this.read(target, app, state, true);
+                    }
+                    return state;
+                }
+                if (target.path.length === 0) {
+                    this.storeRoot(temporary, target, app, state);
+                }
+                else {
+                    this.read(target, app, state, true);
+                    const old = state.get(target.root)!;
+                    const first = target.path[0];
+                    const initializing = this.signature?.kind === "constructor" && "name" in target.root && target.root.name === "self"
+                        && first?.kind === "field" && target.path.length === 1 && !old.initializedFields.has(first.name);
+                    if (initializing) {
+                        this.emit({ node: app, kind: "initialize", target, input: temporary }, state);
+                        state.set(target.root, { ...old, initializedFields: new Set([...old.initializedFields, first.name]) });
+                    }
+                    else {
+                        let root = this.discardedRoots.get(app);
+                        if (root === undefined) {
+                            root = { id: this.nextTemporaryId++,
+                                expression: app, type: target.type };
+                            this.discardedRoots.set(app, root);
+                        }
+                        const previous = { root, path: [], type: target.type };
+                        this.emit({ node: app, kind: "replace", target, replacement: temporary, previous }, state);
+                        state.set(root, this.available(target.type));
+                    }
+                    this.updateFacts(target, state, this.optionFact(temporary, state));
+                    state.set(temporary.root, { availability: "moved", option: "unknown", initializedFields: new Set() });
+                }
+            }
+            else {
+                this.evaluate(app, state);
+            }
+        }
+        else if (statement instanceof ReturnStatement) {
+            if (statement.value !== undefined) {
+                let root = this.returnRoots.get(statement);
+                if (root === undefined) {
+                    root = { id: this.nextTemporaryId++, expression: statement.value,
+                        type: this.body.types.get(statement.value)! };
+                    this.returnRoots.set(statement, root);
+                }
+                this.consume(statement.value, { root, path: [], type: root.type }, state);
+            }
+            this.checkConstructor(statement, state);
+            this.normalCleanup.set(statement, this.cleanup(statement, state, true));
+            return undefined;
+        }
+        else if (statement instanceof IfStatement) {
+            this.evaluate(statement.condition, state);
+            this.releaseTemporaries(statement.condition, state);
+            const thenState = copyFlow(state);
+            const elseState = copyFlow(state);
+            this.refine(statement.condition, true, thenState);
+            this.refine(statement.condition, false, elseState);
+            const thenResult = this.checkBlock(statement.ifBlock, thenState);
+            const elseResult = statement.elseIf !== undefined ? this.statement(statement.elseIf, elseState)
+                : statement.elseBlock !== undefined ? this.checkBlock(statement.elseBlock, elseState) : elseState;
+            const continuing = [thenResult, elseResult].filter((value): value is Flow => value !== undefined);
+            return continuing.length === 0 ? undefined : this.mergeStates(continuing);
+        }
+        else if (statement instanceof WhileStatement) {
+            const entry = copyFlow(state);
+            let header = copyFlow(state);
+            const emitting = this.emitEnabled;
+            const exits: Flow[] = [];
+            while (true) {
+                const iteration = copyFlow(header);
+                this.evaluate(statement.condition, iteration);
+                this.releaseTemporaries(statement.condition, iteration);
+                const stopped = copyFlow(iteration);
+                this.refine(statement.condition, false, stopped);
+                exits.push(stopped);
+                this.refine(statement.condition, true, iteration);
+                const loop = { breaks: [] as Flow[], continues: [] as Flow[] };
+                this.loops.push(loop);
+                const end = this.checkBlock(statement.block, iteration);
+                this.loops.pop();
+                exits.push(...loop.breaks);
+                const next = this.mergeStates([entry, ...loop.continues, ...(end === undefined ? [] : [end])]);
+                if (sameFlow(next, header)) {
+                    break;
+                }
+                header = next;
+                this.emitEnabled = false;
+            }
+            this.emitEnabled = emitting;
+            return this.mergeStates(exits);
+        }
+        else if (statement.keyword === "break" || statement.keyword === "continue") {
+            const loop = this.loops[this.loops.length - 1];
+            if (loop !== undefined) {
+                (statement.keyword === "break" ? loop.breaks : loop.continues).push(copyFlow(state));
+            }
+            return undefined;
+        }
+        return state;
+    }
+}
+
+/** 本体の型を保持したまま、所有権・初期化検査と所有操作表を加える。 */
+export function analyzeServerOwnership(body: ServerBodyAnalysis): ServerOwnershipAnalysis {
+    return new ServerOwnershipChecker(body).analyze();
+}
+
+/** serverのソースから1-A/1-Bを同期で解析する。実行・生成・借用の証明は行わない。 */
+export function analyzeServerStage1B(source: string): ServerOwnershipAnalysis {
+    return analyzeServerOwnership(analyzeServerBodies(analyzeServerDeclarations(source)));
+}

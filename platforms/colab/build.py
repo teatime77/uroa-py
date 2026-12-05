@@ -11,7 +11,7 @@ def build(project, output, compiler="g++"):
     output.parent.mkdir(parents=True, exist_ok=True)
     runtime = project / "runtime"
     sources = [runtime / "vm/src" / name for name in (
-        "bytecode_vm.cpp", "bytecode_format.cpp", "bytecode_validation.cpp", "bytecode_heap.cpp", "numpy_native.cpp"
+        "bytecode_vm.cpp", "bytecode_format.cpp", "bytecode_validation.cpp", "bytecode_heap.cpp", "numpy_native.cpp", "server_values.cpp"
     )]
     subprocess.run([
         compiler, "-std=c++17", "-O2", "-Wall", "-Wextra",

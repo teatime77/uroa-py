@@ -1,7 +1,6 @@
 /**
- * サーバー向けPythonの1-Bで追加する型・本体解析・所有権検査・メモリ操作の宣言。
- * 実装時は型と本体解析をserver-semantic.ts、所有権検査をownership.ts、操作をmemory-ir.tsへ統合する。
- * 実行用モジュールは提供せず、C++ VMの値操作はruntime/vm/include/server_values.hへ宣言する。
+ * serverの1-Bで使う型、本体解析結果、所有権フローとメモリ操作表を定義する。
+ * server-body.tsとownership.tsで共有し、通常VMの型・wire形式とは区別する。
  */
 import type {
     AbstractSyntaxNode, App, BlockStatement, Fn, Module, RefVar, Statement,
@@ -30,28 +29,6 @@ export interface ServerIntegerRange {
 
 /** 所有値の暗黙コピーを許さず、借用と診断回復用の型も区別する。 */
 export type ServerValueMode = "copy" | "owned" | "borrowed" | "invalid";
-
-/**
- * 値の受渡し規則を分類する。クラス・str・bytes・listはowned、スカラー・WeakRef・ObjectIDはcopy。
- * Optionは内容がcopyの場合だけcopyとする。cloneは所有部分を複製し、WeakRefは張り替えない。
- * Borrow/MutBorrowはborrowed、errorはinvalid。1-Dの弱参照の実行機構を提供する関数ではない。
- */
-export declare function getServerValueMode(type: ServerType): ServerValueMode;
-
-/** クラス宣言の同一性、整数の幅と符号、型引数を含めて比較し、暗黙の数値変換は行わない。 */
-export declare function sameServerType(left: ServerType, right: ServerType): boolean;
-
-/** 注釈に対応する整数の上下限をBigIntで返す。 */
-export declare function getServerIntegerRange(type: ServerIntegerType): ServerIntegerRange;
-
-/**
- * 数値トークンの原文から整数を正確に解析し、指定した幅の範囲を検査する。
- * 負号は単項Appとして解析されるためnegativeで渡し、最小の負数も正しく受理する。
- * ConstNum.valueは経由しない。基数はlexerが整数として受理した原文に従う。
- * @throws {SyntaxError} 整数として不正な原文の場合。
- * @throws {RangeError} 幅・符号の範囲を超える場合。
- */
-export declare function parseServerIntegerLiteral(text: string, type: ServerIntegerType, negative?: boolean): bigint;
 
 /** 元宣言を同一性として持つ変数。VMのスロット番号は後の生成段階で決定する。 */
 export interface ServerVariable {
@@ -167,33 +144,6 @@ export interface ServerBodyAnalysis {
     diagnostics: readonly PythonDiagnostic[];
 }
 
-/** server-semantic.tsへ追加する予定の本体解析。1-C以降の借用検査やVMへの接続は行わない。 */
-export declare class ServerBodyAnalyzer {
-    /** 型注釈と署名を確定した1-Aの結果。 */
-    private readonly declarations: ServerDeclarationAnalysis;
-
-    /** 1-Aで診断が残っている場合も診断を保持し、生成可能な結果に変換しない。 */
-    constructor(declarations: ServerDeclarationAnalysis);
-
-    /**
-     * 固定幅数値・bool・str・bytes・list・Option・クラスの本体を解析する。
-     * boolだけを条件に許し、危険な暗黙変換や異種要素を拒否する。
-     */
-    analyze(): ServerBodyAnalysis;
-
-    /** 関数の明示した署名を基に、局所変数と本体の型を調べる。 */
-    private analyzeFunction(signature: ServerFunctionSignature): void;
-
-    /** 式の型と呼出し先を解決し、一時値・添字・属性の評価順を保持する。 */
-    private expression(term: Term, scope: Fn | Module): ServerType;
-
-    /** 代入・型付き宣言・if・while・return等の型を検査する。for/例外構文は1-E。 */
-    private statement(statement: Statement, scope: Fn | Module): void;
-
-    /** 組込み操作の引数、型引数、所有する入出力と対象の型を確定する。 */
-    private resolveBuiltin(call: App, scope: Fn | Module): ServerType;
-}
-
 /** 未初期化・移動済み・一部経路で使用不可を区別する。読取りはavailableの場合だけ許可する。 */
 export type ServerAvailability = "uninitialized" | "available" | "moved" | "maybeUnavailable";
 
@@ -205,6 +155,8 @@ export interface ServerValueState {
     initializedFields: ReadonlySet<string>;
     /** Optionの内容を直接取り出せるか。検査後でも更新・移動でunknownへ戻す。 */
     option: "some" | "none" | "unknown";
+    /** 固定フィールド経路ごとのOption検査結果。添字の同一性は証明せず、更新・呼出しで無効化する。 */
+    optionFields?: ReadonlyMap<string, "some" | "none">;
 }
 
 /**
@@ -273,7 +225,7 @@ export type ServerMemoryOperation = {
 );
 
 /**
- * memory-ir.tsへ統合する予定の操作表。ASTの制御構造と一組で使い、汎用の別VMは作らない。
+ * ASTの制御構造と一組で使う操作表。汎用の別VMは作らない。
  * allocate/clone/置換等は失敗前に入力の所有権を消さず、途中の一時値もcleanupで破棄する。
  */
 export interface ServerMemoryPlan {
@@ -306,61 +258,113 @@ export interface ServerOwnershipAnalysis {
     diagnostics: readonly PythonDiagnostic[];
 }
 
-/** ownership.tsへ統合する予定の、M1〜M3を中心とする所有権・初期化検査。 */
-export declare class ServerOwnershipChecker {
-    /** 本体の型と各格納先を解決した結果。 */
-    private readonly body: ServerBodyAnalysis;
+/** 所有する値とコピー可能な値を区別する。借用を所有コンテナへ隠してもownedにはしない。 */
+export function getServerValueMode(type: ServerType): ServerValueMode {
+    switch (type.kind) {
+        case "scalar":
+        case "none":
+        case "weakRef":
+        case "objectId":
+            return "copy";
+        case "borrow":
+        case "mutBorrow":
+            return "borrowed";
+        case "error":
+            return "invalid";
+        case "option":
+            return getServerValueMode(type.target);
+        default:
+            return "owned";
+    }
+}
 
-    /** 型検査の診断を保持し、不正な本体から有効な操作表を生成しない。 */
-    constructor(body: ServerBodyAnalysis);
+/** 幅・符号・型引数とクラス宣言の同一性を比較する。暗黙の数値変換はしない。 */
+export function sameServerType(left: ServerType, right: ServerType): boolean {
+    if (left.kind !== right.kind) {
+        return false;
+    }
+    if (left.kind === "scalar") {
+        return right.kind === "scalar" && left.name === right.name;
+    }
+    if (left.kind === "class") {
+        return right.kind === "class" && left.declaration === right.declaration;
+    }
+    if ("target" in left) {
+        return "target" in right && sameServerType(left.target, right.target);
+    }
+    return true;
+}
 
-    /**
-     * 所有する既存値の移転にはmove、独立した複製にはcloneを要求する。
-     * 二重所有、移動後使用、所有辺の循環、一般的な部分ムーブを拒否する。
-     * 参照カウント・GC・Arenaを言語の所有規則として導入しない。
-     */
-    analyze(): ServerOwnershipAnalysis;
-
-    /** ifの合流では全到達経路でavailableの値だけを読み取れるようにする。 */
-    private mergeStates(states: readonly ServerFlowState[]): ServerFlowState;
-
-    /** whileの次の反復とbreak/continueの経路も検査し、一周目だけで安全と判断しない。 */
-    private checkBlock(block: BlockStatement, state: ServerFlowState): ServerFlowState;
-
-    /** 元がavailableで、移転先が元の部分木内ではないことを検査する。曖昧な別名は保守的に拒否する。 */
-    private checkMove(source: ServerPlace, destination: ServerPlace, state: ServerFlowState): ServerFlowState;
-
-    /** 格納先に入る新しい所有値と、取り出す古い値の所有者を同時に規定する。 */
-    private checkReplace(target: ServerPlace, replacement: ServerPlace, previous: ServerPlace,
-        state: ServerFlowState): ServerFlowState;
-
-    /** 正常終了する全経路でselfの全固定フィールドが初期化済みであることを検査する。 */
-    private checkConstructor(signature: ServerFunctionSignature): void;
-
-    /** 部分的な構築の失敗も含め、破棄すべき子・根・一時値を列挙する。深い木の実行時破棄はVM側。 */
-    private cleanup(node: AbstractSyntaxNode, state: ServerFlowState): readonly ServerMemoryOperation[];
+/** 固定幅整数の上下限を、丸めのないBigIntで求める。 */
+export function getServerIntegerRange(type: ServerIntegerType): ServerIntegerRange {
+    const bits = type.name === "uint8" ? 8n : type.name === "int" || type.name === "uint32" ? 32n : 64n;
+    const signed = type.name === "int" || type.name === "int64";
+    return signed ? { minimum: -(1n << (bits - 1n)), maximum: (1n << (bits - 1n)) - 1n }
+        : { minimum: 0n, maximum: (1n << bits) - 1n };
 }
 
 /**
- * 固定長フィールドだけをたどる無限サイズの型を拒否する。list等の間接格納を挟む再帰とは区別する。
- * 型のサイズが有限でも、実行時の所有辺の循環や破棄の深さは別に検査する。
+ * lexerが受理する10進整数の原文を解析する。単項負号を別に渡し、最小負数も受理する。
+ * @throws {SyntaxError} 整数以外の原文の場合。
+ * @throws {RangeError} 対象の整数型の範囲を超える場合。
  */
-export declare function validateServerOwnedTypes(declarations: ServerDeclarationAnalysis): readonly PythonDiagnostic[];
+export function parseServerIntegerLiteral(text: string, type: ServerIntegerType, negative = false): bigint {
+    if (!/^[0-9]+$/.test(text)) {
+        throw new SyntaxError(`整数リテラルではありません: ${text}`);
+    }
+    const value = BigInt(text) * (negative ? -1n : 1n);
+    const range = getServerIntegerRange(type);
+    if (value < range.minimum || value > range.maximum) {
+        throw new RangeError(`${type.name}の整数範囲を超えています: ${negative ? "-" : ""}${text}`);
+    }
+    return value;
+}
 
-/**
- * classは暗黙コピー不可。cloneは所有フィールドを複製し、WeakRef/ObjectIDの識別子はそのままコピーする。
- * 型の再帰はクラス宣言の同一性で打ち切り、実行時の深い所有木の検査とは分ける。
- */
-export declare function canCloneServerType(type: ServerType, declarations: ServerDeclarationAnalysis): boolean;
+/** 型の再帰は宣言の同一性で打ち切り、借用と診断用errorを含む値は複製しない。 */
+export function canCloneServerType(type: ServerType, declarations: ServerDeclarationAnalysis): boolean {
+    const visited = new Set<object>();
+    const check = (current: ServerType): boolean => {
+        if (current.kind === "borrow" || current.kind === "mutBorrow" || current.kind === "error") {
+            return false;
+        }
+        if (current.kind === "class") {
+            if (visited.has(current.declaration)) {
+                return true;
+            }
+            visited.add(current.declaration);
+            const signature = declarations.classes.get(current.declaration.name);
+            return signature !== undefined && [...signature.fields.values()].every(field => check(field.type));
+        }
+        return current.kind === "list" || current.kind === "option" ? check(current.target) : true;
+    };
+    return check(type);
+}
 
-/** 1-Aの結果を使って本体の型・組込み操作・名前を解析する。VMやOSの処理は起動しない。 */
-export declare function analyzeServerBodies(declarations: ServerDeclarationAnalysis): ServerBodyAnalysis;
-
-/** 本体解析結果に所有権・初期化検査とメモリ操作表を加える。借用検査済みとはしない。 */
-export declare function analyzeServerOwnership(body: ServerBodyAnalysis): ServerOwnershipAnalysis;
-
-/**
- * serverのソースから1-Aと1-Bの解析を行う予定の同期入口。実行・バイトコード生成は行わない。
- * @throws {SyntaxError} 構文不正の場合。意味エラーはdiagnosticsへ蓄積する。
- */
-export declare function analyzeServerStage1B(source: string): ServerOwnershipAnalysis;
+/** 直接のフィールドとOptionを通る無限サイズの型を拒否する。list・識別子は間接格納として止める。 */
+export function validateServerOwnedTypes(declarations: ServerDeclarationAnalysis): readonly PythonDiagnostic[] {
+    const diagnostics: PythonDiagnostic[] = [];
+    const complete = new Set<object>();
+    const active = new Set<object>();
+    const visit = (type: ServerType): void => {
+        if (type.kind === "option") {
+            visit(type.target);
+        }
+        else if (type.kind === "class" && !complete.has(type.declaration)) {
+            if (active.has(type.declaration)) {
+                diagnostics.push({ node: type.declaration, charPos: type.declaration.charPos,
+                    message: `固定フィールドの所有型が再帰して無限サイズになります: ${type.declaration.name}` });
+                return;
+            }
+            active.add(type.declaration);
+            for (const field of declarations.classes.get(type.declaration.name)?.fields.values() ?? []) {
+                visit(field.type);
+            }
+            active.delete(type.declaration);
+            complete.add(type.declaration);
+        }
+    };
+    for (const signature of declarations.classes.values()) {
+        visit({ kind: "class", declaration: signature.declaration });
+    }
+    return diagnostics;
+}

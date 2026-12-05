@@ -389,7 +389,8 @@ export class ServerDeclarationResolver {
         if (node instanceof RefVar && dynamicNames.has(node.name)) {
             this.fail(node, `serverでは動的なコード実行・読込みを許可しません: ${node.name}`);
         }
-        if (node instanceof App && ["[]", ",", "<generator>", "()"].includes(node.fncName)) {
+        const memberCall = node instanceof App && node.fncName === "()" && node.args[0] instanceof App && node.args[0].fncName === ".";
+        if (node instanceof App && (["[]", ",", "<generator>"].includes(node.fncName) || node.fncName === "()" && !memberCall)) {
             this.fail(node, "serverではリスト・タプル・内包表記の構文と動的な関数呼出しは未対応です");
         }
         for (const child of node.children) {

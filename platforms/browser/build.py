@@ -94,7 +94,7 @@ def main():
                "browser_register_kernel", "browser_kernel_hash", "browser_bind_print",
                "browser_rpc_register", "browser_rpc_begin", "browser_rpc_result", "browser_rpc_release"]
     run([emcc, host / "host.cpp", *[runtime / "vm/src" / name for name in
-         ["bytecode_vm.cpp", "bytecode_format.cpp", "bytecode_validation.cpp", "bytecode_heap.cpp", "numpy_native.cpp"]],
+         ["bytecode_vm.cpp", "bytecode_format.cpp", "bytecode_validation.cpp", "bytecode_heap.cpp", "numpy_native.cpp", "server_values.cpp"]],
          runtime / "protocol/src/uroa_wire.generated.cpp",
          "-I" + str(runtime / "protocol/include"),
          "-I" + str(runtime / "vm/include"), "-std=c++17", "-O2", "-sMODULARIZE=1", "-sEXPORT_ES6=1",

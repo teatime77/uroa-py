@@ -1,6 +1,6 @@
 /**
  * @file server_values.h
- * @brief Pythonの1-Bで共通BytecodeVMへ追加する、サーバー用の値操作の予定宣言。
+ * @brief Pythonの1-Bで共通BytecodeVMに接続する、単一所有の値操作。
  */
 #pragma once
 #include <stddef.h>
@@ -8,9 +8,9 @@
 #include "bytecode_vm.h"
 
 /**
- * @brief 単一所有の値・コンテナ・検査付き演算の宣言。別のVMやGCは作らない。
- * @details BytecodeVM::Valueの追加タグ・64bit値・所有本体と接続する予定であり、現行Valueのまま実行できるAPIではない。
- * 実装・include元への接続・命令番号・wire形式の変更は行っていない。Web側の予定宣言はserver-stage-1b.d.ts。
+ * @brief 単一所有の値・コンテナ・検査付き演算。別のVMやGCは作らない。
+ * @details ServerScalar/ServerOwnedは既存のbytecode version 7/8へ符号化しない。1-C以降の検査・生成の接続は別段階。
+ * 型情報と要素/フィールド型表はVMの所有本体より長く保持する。stop後は外部へ渡したValueも失効する。
  */
 namespace ServerValues {
     /**
@@ -42,12 +42,14 @@ namespace ServerValues {
         Kind kind; ///< 値の型。intはInt32、floatはFloat32に対応する。
         const Type *element; ///< List・Option・WeakRef・ObjectIDの対象型。その他はnullptr。
         uint16_t classId; ///< Objectの場合のクラス型表への参照。その他では使わない。
+        const Type *fields = nullptr; ///< Objectの宣言順のフィールド型。要素型を含め生成元が検証した表。
+        uint32_t fieldCount = 0; ///< fieldsの要素数。旧GC本体の型表とは共有しない。
     };
 
     /**
      * @brief 確保・更新の成功前に検査する上限。ホストのメモリ・スタックに合わせて設定する。
-     * @details 所有木の深さ制限を採用する宣言案。確保だけでなくmove・置換・要素追加後の深さにも適用する。
-     * 最大深さをホストの安全な範囲で設定し、深さ制限と関数呼出しの深さを混同しない。
+     * @details 所有木の深さは1〜64に制限し、確保だけでなく置換・要素追加後の深さにも適用する。
+     * 破棄は反復処理、cloneはこの上限内の再帰処理。関数呼出しの深さとは区別する。
      */
     struct Limits {
         size_t maxOwnedBytes; ///< 実行中の所有本体の合計バイト数。サイズ計算のオーバーフローも検査する。
@@ -56,7 +58,7 @@ namespace ServerValues {
     };
 
     /**
-     * @brief 1-Bの値操作の失敗理由。既存VMのErrorとの対応は実装時に定める。
+     * @brief 1-Bの値操作の失敗理由。既存命令・VMのErrorへの接続は後段で行う。
      */
     enum class Error : uint8_t {
         None,
@@ -118,10 +120,11 @@ namespace ServerValues {
     };
 
     /**
-     * @brief 同期呼出し中に共通VMの所有値を操作する。宣言だけであり、実装は未提供。
+     * @brief 同期呼出し中に共通VMの所有値を操作する。
      * @details Value・本体の所有者はBytecodeVM。Operationsは別のヒープ・参照カウント・実行ループを持たない。
      * boolを返す関数はtrueで成功・error=None、falseでerrorを設定する。失敗時は入力・出力を変更しない。
      * 新しい値を返すresultは空の根の所有スロットを要求し、入力と出力の重複は禁止する。
+     * OptionはCopyな内容でも独立した本体を持ち、copyで複製してスコープ終了時にdropする。
      * move等の入出力はコンパイラが一意の所有スロットとして検査し、借用中の操作の可否は1-Cで追加する。
      * ポインタ・内部参照をPythonへ公開せず、呼出し外へ持ち越さない。1-Dのストア・弱参照解決は提供しない。
      */
@@ -180,7 +183,7 @@ namespace ServerValues {
          * @param type 変換先の数値型。
          * @param source 元の数値。変更しない。
          * @param result 空の出力スロット。
-         * @param error 失敗理由。丸め・小数部の扱いはWebの変換規則と揃えて実装する。
+         * @param error 失敗理由。整数化は小数部を拒否し、float32化は丸めて有限性を検査する。
          * @return 成功ならtrue。
          */
         bool convert(const Type &type, const BytecodeVM::Value &source, BytecodeVM::Value &result, Error &error);
@@ -192,6 +195,7 @@ namespace ServerValues {
          * @param right 右の値。
          * @param result 空の出力スロット。
          * @param error 失敗理由。負数の床除算・剰余はPythonサブセットの規則に従う。
+         * @details 整数同士のべき乗は非負の指数だけを許す。シフト数は0以上かつ型のビット幅未満。
          * @return 成功ならtrue。
          */
         bool binary(BinaryOperation operation, const BytecodeVM::Value &left, const BytecodeVM::Value &right,

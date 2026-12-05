@@ -1,6 +1,7 @@
 /**
- * サーバー向けPythonの1-A（構文・型注釈・宣言・署名解析）の公開入口。
- * 実装は既存のsyntax/parserとserver-semanticに置き、実行・コード生成は提供しない。
+ * サーバー向けPythonの1-A/1-B（構文・署名・本体の型・所有権解析）の公開入口。
+ * 構文・宣言はsyntax/parser/server-semantic、本体と所有権はserver-body/ownershipに置く。
+ * 借用検査と実行・コード生成は提供しない。
  */
 export {
     TypeExpression, TypedDeclarationStatement, Variable, Fn, Domain, Module
@@ -15,3 +16,5 @@ export type {
     ServerType, ServerTypeUse, ServerParameterSignature, ServerFunctionSignature,
     ServerFieldSignature, ServerClassSignature, ServerDeclarationAnalysis
 } from "./server-semantic.js";
+export { analyzeServerBodies, ServerBodyAnalyzer } from "./server-body.js";
+export { analyzeServerStage1B, analyzeServerOwnership, ServerOwnershipChecker } from "./ownership.js";

@@ -69,6 +69,12 @@ namespace {
     void snapshotValue(uint8_t *record, const BytecodeVM::Value &value) {
         using Type = BytecodeVM::Type;
         uroa::wire::SnapshotValue packet{};
+        if (value.type == Type::ServerScalar || value.type == Type::ServerOwned || value.type == Type::Moved) {
+            // 新しい値のタグ・ポインターを旧Snapshotへ出力しない。
+            packet.tag = static_cast<uint8_t>(Type::Uninitialized);
+            uroa::wire::writeSnapshotValue(record, packet);
+            return;
+        }
         packet.tag = static_cast<uint8_t>(value.type);
         uint32_t payload = 0;
         if (value.type == Type::Float) {
@@ -397,6 +403,7 @@ bool BytecodeVM::fail(Error code) {
  * NativeApi.resetの後でGC本体を全解放する。C++側はGC対象の参照を保持しない。
  */
 void BytecodeVM::stop() {
+    clearServerValues();
 #ifdef __EMSCRIPTEN__
     browserCallActive_ = false;
 #endif
@@ -417,7 +424,8 @@ void BytecodeVM::stop() {
     stringDataLength_ = 0;
     for (uint32_t index = 0; globals && index < globalCount; ++index) {
         if (globals[index].type == Type::String || globals[index].type == Type::Object ||
-            globals[index].type == Type::HeapReference) {
+            globals[index].type == Type::HeapReference || globals[index].type == Type::ServerOwned ||
+            globals[index].type == Type::ServerScalar || globals[index].type == Type::Moved) {
             globals[index] = Value{};
         }
     }

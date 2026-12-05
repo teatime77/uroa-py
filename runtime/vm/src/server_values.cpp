@@ -1,0 +1,1542 @@
+/**
+ * @file server_values.cpp
+ * @brief 共通VMが所有するサーバー値、検査付き演算、コンテナと単一所有部分木の解放。
+ */
+#include "server_values.h"
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <new>
+
+namespace ServerValues {
+    /**
+     * @brief VMが一意に所有する本体。一覧はstop時の全解放にだけ使い、GC探索は行わない。
+     */
+    struct Body {
+        Type type{}; ///< 不変の型。要素・フィールド型表は呼出し元のプログラムが所有する。
+        BytecodeVM *vm = nullptr; ///< 確保を所有するVM。
+        Body *next = nullptr; ///< VMの確保一覧。
+        Body *previous = nullptr; ///< 一覧から定数時間で除去するための前の本体。
+        Body *parent = nullptr; ///< 所有する親。根ではnullptr。借用や弱参照は含めない。
+        BytecodeVM::Value *values = nullptr; ///< Object/List/Optionが所有する子スロット。
+        uint8_t *data = nullptr; ///< String/BytesのUTF-8/生バイト列。
+        size_t length = 0; ///< 初期化済みの子スロット数またはバイト数。
+        size_t capacity = 0; ///< 子スロットまたはバイト列の確保長。
+        size_t charge = 0; ///< ヘッダーを含む現在の確保量。
+        uint32_t height = 1; ///< この本体以下の所有木の高さ。
+    };
+
+    namespace {
+        using Value = BytecodeVM::Value;
+        using Tag = BytecodeVM::Type;
+        constexpr uint32_t MaximumDepth = 64; ///< 再帰的なcloneのスタックを制限する絶対上限。
+
+        /**
+         * @brief エラーを設定する。
+         * @param error 出力。
+         * @param reason 理由。
+         * @return false。
+         */
+        bool fail(Error &error, Error reason) {
+            error = reason;
+            return false;
+        }
+
+        /**
+         * @brief 空の出力スロットかを調べる。
+         * @param value 出力先。
+         * @return 未初期化または移動済みならtrue。
+         */
+        bool empty(const Value &value) {
+            return value.type == Tag::Uninitialized || value.type == Tag::Moved;
+        }
+
+        /**
+         * @brief サーバー値の型種別を取得する。通常VMの値を混ぜない。
+         * @param value 値。
+         * @param result 成功時の型種別。
+         * @return サーバー値ならtrue。
+         */
+        bool kind(const Value &value, Kind &result) {
+            if (value.type == Tag::ServerScalar) {
+                result = static_cast<Kind>(value.classId);
+                return true;
+            }
+            if (value.type == Tag::ServerOwned && value.owned) {
+                result = value.owned->type.kind;
+                return true;
+            }
+            return false;
+        }
+
+        /**
+         * @brief サーバーのスカラー値を構築する。
+         * @param type 型種別。
+         * @return 空のペイロードを持つ値。
+         */
+        Value scalar(Kind type) {
+            Value value{};
+            value.type = Tag::ServerScalar;
+            value.classId = static_cast<uint16_t>(type);
+            value.unsignedInteger = 0;
+            return value;
+        }
+
+        /**
+         * @brief 整数型のビット幅を取得する。
+         * @param type 型。
+         * @return 整数の幅。その他は0。
+         */
+        unsigned width(Kind type) {
+            switch (type) {
+                case Kind::Uint8:
+                    return 8;
+                case Kind::Int32:
+                case Kind::Uint32:
+                    return 32;
+                case Kind::Int64:
+                case Kind::Uint64:
+                    return 64;
+                default:
+                    return 0;
+            }
+        }
+
+        /**
+         * @brief 符号付き整数型か調べる。
+         * @param type 型。
+         * @return 符号付き整数ならtrue。
+         */
+        bool signedKind(Kind type) {
+            return type == Kind::Int32 || type == Kind::Int64;
+        }
+
+        /**
+         * @brief 使用するビットだけが立つマスクを作る。
+         * @param bits 1〜64。
+         * @return マスク。
+         */
+        uint64_t mask(unsigned bits) {
+            return bits == 64 ? UINT64_MAX : (uint64_t(1) << bits) - 1;
+        }
+
+        /**
+         * @brief 2の補数ビット列を実装依存の符号変換なしにint64へ変換する。
+         * @param bits 64bitのビット列。
+         * @return 符号付き値。
+         */
+        int64_t signedBits(uint64_t bits) {
+            return bits <= uint64_t(INT64_MAX) ? int64_t(bits) : INT64_MIN + int64_t(bits - (uint64_t(1) << 63));
+        }
+
+        /**
+         * @brief 型の一致を検査する。クラスのフィールド表の再走査はしない。
+         * @param left 左の型。
+         * @param right 右の型。
+         * @return 同じ型ならtrue。
+         */
+        bool sameType(const Type &left, const Type &right) {
+            if (left.kind != right.kind || (left.kind == Kind::Object && left.classId != right.classId)) {
+                return false;
+            }
+            if (left.kind == Kind::List || left.kind == Kind::Option || left.kind == Kind::WeakRef
+                || left.kind == Kind::ObjectID) {
+                return left.element && right.element && sameType(*left.element, *right.element);
+            }
+            return true;
+        }
+
+        /**
+         * @brief 値が指定の型に一致するか検査する。
+         * @param type 対象の型。
+         * @param value 値。
+         * @return 一致すればtrue。
+         */
+        bool matches(const Type &type, const Value &value) {
+            Kind actual;
+            return kind(value, actual) && actual == type.kind
+                && (value.type != Tag::ServerOwned || sameType(type, value.owned->type));
+        }
+
+        /**
+         * @brief Optionを含め、独立にコピーできる型かを調べる。
+         * @param type 検証済みの型。
+         * @return 所有する可変本体を含まなければtrue。
+         */
+        bool copyable(const Type &type) {
+            if (type.kind == Kind::Option) {
+                return type.element && copyable(*type.element);
+            }
+            return type.kind == Kind::None || type.kind == Kind::Bool || width(type.kind) != 0
+                || type.kind == Kind::Float32 || type.kind == Kind::Float64 || type.kind == Kind::WeakRef
+                || type.kind == Kind::ObjectID;
+        }
+
+        /**
+         * @brief 同期呼出しで扱う本体を取得する。
+         * @param value 値。
+         * @param type 要求する型。
+         * @return 一致する本体。その他はnullptr。
+         */
+        Body *body(const Value &value, Kind type) {
+            return value.type == Tag::ServerOwned && value.owned && value.owned->type.kind == type
+                ? value.owned : nullptr;
+        }
+
+        /**
+         * @brief 本体一個の領域を解放し、確保一覧と使用量を更新する。子は呼出し側が先に処理する。
+         * @param value 本体。
+         * @param head 確保一覧。
+         * @param used 確保量。
+         */
+        void release(Body *value, Body *&head, size_t &used) {
+            if (value->previous) {
+                value->previous->next = value->next;
+            }
+            else {
+                head = value->next;
+            }
+            if (value->next) {
+                value->next->previous = value->previous;
+            }
+            used -= value->charge;
+            delete[] value->values;
+            delete[] value->data;
+            delete value;
+        }
+
+        /**
+         * @brief 親リンクを使い、破棄中に確保も再帰呼出しもせず所有部分木を解放する。
+         * @param root 切り離した部分木の根。
+         * @param head 確保一覧。
+         * @param used 確保量。
+         */
+        void destroy(Body *root, Body *&head, size_t &used) {
+            root->parent = nullptr;
+            Body *current = root;
+            while (current) {
+                if (current->values && current->length != 0) {
+                    Value &last = current->values[--current->length];
+                    if (last.type == Tag::ServerOwned) {
+                        Body *child = last.owned;
+                        last = Value{};
+                        child->parent = current;
+                        current = child;
+                    }
+                }
+                else {
+                    Body *parent = current->parent;
+                    release(current, head, used);
+                    current = parent;
+                }
+            }
+        }
+
+        /**
+         * @brief 容量と積を検査して本体を確保する。登録は全ての確保に成功してから行う。
+         * @param vm 所有者。
+         * @param head 確保一覧。
+         * @param used 使用量。
+         * @param limits 上限。
+         * @param type 型。
+         * @param count 子またはバイト数。
+         * @param children Value列を確保するか。
+         * @param error 失敗理由。
+         * @return 本体。失敗時はnullptr。
+         */
+        Body *allocate(BytecodeVM &vm, Body *&head, size_t &used, const Limits &limits,
+            const Type &type, size_t count, bool children, Error &error) {
+            const size_t unit = children ? sizeof(Value) : sizeof(uint8_t);
+            if (limits.maxOwnedDepth == 0 || limits.maxOwnedDepth > MaximumDepth || count > limits.maxContainerLength
+                || used > limits.maxOwnedBytes || limits.maxOwnedBytes - used < sizeof(Body)
+                || count > (limits.maxOwnedBytes - used - sizeof(Body)) / unit) {
+                fail(error, Error::Capacity);
+                return nullptr;
+            }
+            Body *result = new (std::nothrow) Body{};
+            if (!result) {
+                fail(error, Error::Memory);
+                return nullptr;
+            }
+            if (count != 0) {
+                if (children) {
+                    result->values = new (std::nothrow) Value[count]{};
+                }
+                else {
+                    result->data = new (std::nothrow) uint8_t[count]{};
+                }
+                if (children ? !result->values : !result->data) {
+                    delete result;
+                    fail(error, Error::Memory);
+                    return nullptr;
+                }
+            }
+            result->type = type;
+            result->vm = &vm;
+            result->capacity = count;
+            result->length = count;
+            result->charge = sizeof(Body) + count * unit;
+            result->next = head;
+            if (head) {
+                head->previous = result;
+            }
+            head = result;
+            used += result->charge;
+            error = Error::None;
+            return result;
+        }
+
+        /**
+         * @brief 本体を所有する根の値を作る。
+         * @param value 本体。
+         * @return 単一所有値。
+         */
+        Value owned(Body *value) {
+            Value result{};
+            result.type = Tag::ServerOwned;
+            result.owned = value;
+            return result;
+        }
+
+        /**
+         * @brief 親と子の所有辺を加えてよいか、変更前に検査する。
+         * @param parent 新しい親。
+         * @param child 移す値。
+         * @param maximum 深さの上限。
+         * @return 一意な根で、循環・深さ超過がなければtrue。
+         */
+        bool canAttach(Body *parent, const Value &child, uint32_t maximum) {
+            if (child.type != Tag::ServerOwned) {
+                return child.type == Tag::ServerScalar;
+            }
+            Body *value = child.owned;
+            if (value->parent || value->vm != parent->vm) {
+                return false;
+            }
+            uint32_t depth = 0;
+            for (Body *ancestor = parent; ancestor; ancestor = ancestor->parent) {
+                if (ancestor == value) {
+                    return false;
+                }
+                ++depth;
+            }
+            return depth <= maximum && value->height <= maximum - depth;
+        }
+
+        /**
+         * @brief 更新した本体から根までの高さを再計算する。
+         * @param value 更新した本体。
+         */
+        void updateHeight(Body *value) {
+            for (; value; value = value->parent) {
+                uint32_t height = 1;
+                for (size_t index = 0; value->values && index < value->length; ++index) {
+                    const Value &child = value->values[index];
+                    if (child.type == Tag::ServerOwned && height <= child.owned->height) {
+                        height = child.owned->height + 1;
+                    }
+                }
+                value->height = height;
+            }
+        }
+
+        /**
+         * @brief UTF-8を検証し、Unicodeスカラー値数を数える。過長・サロゲート・範囲外も拒否する。
+         * @param data 入力。
+         * @param size バイト数。
+         * @param count 成功時の文字数。
+         * @return 正しいUTF-8ならtrue。
+         */
+        bool utf8(const uint8_t *data, size_t size, size_t &count) {
+            count = 0;
+            for (size_t index = 0; index < size; ++count) {
+                const uint8_t first = data[index++];
+                if (first < 0x80) {
+                    continue;
+                }
+                unsigned more = first >= 0xC2 && first <= 0xDF ? 1 : first <= 0xEF && first >= 0xE0 ? 2
+                    : first >= 0xF0 && first <= 0xF4 ? 3 : 0;
+                if (more == 0 || more > size - index) {
+                    return false;
+                }
+                uint32_t code = first & (more == 1 ? 0x1F : more == 2 ? 0x0F : 0x07);
+                const unsigned length = more;
+                while (more-- != 0) {
+                    const uint8_t next = data[index++];
+                    if ((next & 0xC0) != 0x80) {
+                        return false;
+                    }
+                    code = (code << 6) | (next & 0x3F);
+                }
+                if ((length == 1 && code < 0x80) || (length == 2 && code < 0x800)
+                    || (length == 3 && code < 0x10000) || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /**
+         * @brief 数値を変換時の比較用のlong doubleへ拡張する。整数同士の演算・比較には使わない。
+         * @param value 数値。
+         * @param result 成功時の値。
+         * @return bool以外の数値ならtrue。
+         */
+        bool number(const Value &value, long double &result) {
+            Kind type;
+            if (!kind(value, type) || value.type != Tag::ServerScalar) {
+                return false;
+            }
+            if (signedKind(type)) {
+                result = value.signedInteger;
+            }
+            else if (width(type) != 0) {
+                result = value.unsignedInteger;
+            }
+            else if (type == Kind::Float32 || type == Kind::Float64) {
+                result = value.doubleReal;
+            }
+            else {
+                return false;
+            }
+            return true;
+        }
+
+        /**
+         * @brief 整数の乗算を符号付きオーバーフローなしに計算する。
+         * @param a 左辺。
+         * @param b 右辺。
+         * @param result 成功時の積。
+         * @return int64の範囲内ならtrue。
+         */
+        bool multiply(int64_t a, int64_t b, int64_t &result) {
+            const bool negative = (a < 0) != (b < 0);
+            const uint64_t x = a < 0 ? uint64_t(0) - uint64_t(a) : uint64_t(a);
+            const uint64_t y = b < 0 ? uint64_t(0) - uint64_t(b) : uint64_t(b);
+            const uint64_t limit = negative ? uint64_t(1) << 63 : uint64_t(INT64_MAX);
+            if (y != 0 && x > limit / y) {
+                return false;
+            }
+            const uint64_t product = x * y;
+            result = negative ? product == (uint64_t(1) << 63) ? INT64_MIN : -int64_t(product) : int64_t(product);
+            return true;
+        }
+    }
+
+    /**
+     * @copydoc Operations::Operations
+     */
+    Operations::Operations(BytecodeVM &vm, const Limits &requested) : limits(requested), vm_(vm) {
+    }
+
+    /**
+     * @copydoc Operations::makeBool
+     */
+    bool Operations::makeBool(bool input, Value &result, Error &error) {
+        if (!empty(result)) {
+            return fail(error, Error::Ownership);
+        }
+        result = scalar(Kind::Bool);
+        result.unsignedInteger = input ? 1 : 0;
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::makeSigned
+     */
+    bool Operations::makeSigned(const Type &type, int64_t input, Value &result, Error &error) {
+        if (!empty(result)) {
+            return fail(error, Error::Ownership);
+        }
+        const unsigned bits = width(type.kind);
+        if (bits == 0) {
+            return fail(error, Error::Type);
+        }
+        if (!signedKind(type.kind)) {
+            if (input < 0) {
+                return fail(error, Error::Range);
+            }
+            return makeUnsigned(type, uint64_t(input), result, error);
+        }
+        if (bits == 32 && (input < INT32_MIN || input > INT32_MAX)) {
+            return fail(error, Error::Range);
+        }
+        result = scalar(type.kind);
+        result.signedInteger = input;
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::makeUnsigned
+     */
+    bool Operations::makeUnsigned(const Type &type, uint64_t input, Value &result, Error &error) {
+        if (!empty(result)) {
+            return fail(error, Error::Ownership);
+        }
+        const unsigned bits = width(type.kind);
+        if (bits == 0) {
+            return fail(error, Error::Type);
+        }
+        if (signedKind(type.kind)) {
+            if (input > uint64_t(INT64_MAX)) {
+                return fail(error, Error::Range);
+            }
+            return makeSigned(type, int64_t(input), result, error);
+        }
+        if (input > mask(bits)) {
+            return fail(error, Error::Range);
+        }
+        result = scalar(type.kind);
+        result.unsignedInteger = input;
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::makeFloat
+     */
+    bool Operations::makeFloat(const Type &type, double input, Value &result, Error &error) {
+        if (type.kind != Kind::Float32 && type.kind != Kind::Float64) {
+            return fail(error, Error::Type);
+        }
+        if (!empty(result)) {
+            return fail(error, Error::Ownership);
+        }
+        if (!std::isfinite(input)
+            || (type.kind == Kind::Float32 && std::fabs(input) > std::numeric_limits<float>::max())) {
+            return fail(error, Error::NonFinite);
+        }
+        const double rounded = type.kind == Kind::Float32 ? double(float(input)) : input;
+        if (!std::isfinite(rounded)) {
+            return fail(error, Error::NonFinite);
+        }
+        result = scalar(type.kind);
+        result.doubleReal = rounded;
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::convert
+     */
+    bool Operations::convert(const Type &type, const Value &source, Value &result, Error &error) {
+        Kind from;
+        if (!kind(source, from) || source.type != Tag::ServerScalar) {
+            return fail(error, Error::Type);
+        }
+        if (type.kind == Kind::Bool) {
+            return from == Kind::Bool ? makeBool(source.unsignedInteger != 0, result, error) : fail(error, Error::Type);
+        }
+        long double value;
+        if (!number(source, value)) {
+            return fail(error, Error::Type);
+        }
+        if (type.kind == Kind::Float32 || type.kind == Kind::Float64) {
+            return makeFloat(type, double(value), result, error);
+        }
+        if (width(type.kind) == 0) {
+            return fail(error, Error::Type);
+        }
+        if (signedKind(from)) {
+            return makeSigned(type, source.signedInteger, result, error);
+        }
+        if (width(from) != 0) {
+            return makeUnsigned(type, source.unsignedInteger, result, error);
+        }
+        // 小数部は切り捨てず拒否する。境界は2^Nの排他的上限で比較し、MSVCのdouble精度でも範囲外キャストを防ぐ。
+        const unsigned bits = width(type.kind);
+        const long double upper = std::ldexp(static_cast<long double>(1), signedKind(type.kind) ? bits - 1 : bits);
+        const long double lower = signedKind(type.kind) ? -upper : 0;
+        if (!std::isfinite(value) || std::trunc(value) != value || value < lower || value >= upper) {
+            return fail(error, Error::Range);
+        }
+        return signedKind(type.kind) ? makeSigned(type, int64_t(value), result, error)
+            : makeUnsigned(type, uint64_t(value), result, error);
+    }
+
+    /**
+     * @copydoc Operations::binary
+     */
+    bool Operations::binary(BinaryOperation operation, const Value &left, const Value &right,
+        Value &result, Error &error) {
+        Kind type;
+        Kind other;
+        if (!kind(left, type) || !kind(right, other)) {
+            return fail(error, Error::Type);
+        }
+        if ((type == Kind::Option && other == Kind::None) || (type == Kind::None && other == Kind::Option)) {
+            if (operation != BinaryOperation::Equal && operation != BinaryOperation::NotEqual) {
+                return fail(error, Error::Type);
+            }
+            const Body *option = type == Kind::Option ? left.owned : right.owned;
+            return makeBool(operation == BinaryOperation::Equal ? option->length == 0 : option->length != 0,
+                result, error);
+        }
+        if (type != other) {
+            return fail(error, Error::Type);
+        }
+        const bool comparison = operation >= BinaryOperation::Equal;
+        if (comparison) {
+            int order = 0;
+            if (type == Kind::String) {
+                Body *a = left.owned;
+                Body *b = right.owned;
+                const size_t count = a->length < b->length ? a->length : b->length;
+                order = count == 0 ? 0 : std::memcmp(a->data, b->data, count);
+                if (order == 0) {
+                    order = a->length < b->length ? -1 : a->length > b->length ? 1 : 0;
+                }
+            }
+            else if (type == Kind::Bool || width(type) != 0) {
+                if (signedKind(type)) {
+                    order = left.signedInteger < right.signedInteger ? -1
+                        : left.signedInteger > right.signedInteger ? 1 : 0;
+                }
+                else {
+                    order = left.unsignedInteger < right.unsignedInteger ? -1
+                        : left.unsignedInteger > right.unsignedInteger ? 1 : 0;
+                }
+            }
+            else if (type == Kind::Float32 || type == Kind::Float64) {
+                order = left.doubleReal < right.doubleReal ? -1 : left.doubleReal > right.doubleReal ? 1 : 0;
+            }
+            else if (type != Kind::None
+                || (operation != BinaryOperation::Equal && operation != BinaryOperation::NotEqual)) {
+                return fail(error, Error::Type);
+            }
+            const bool value = operation == BinaryOperation::Equal ? order == 0
+                : operation == BinaryOperation::NotEqual ? order != 0
+                : operation == BinaryOperation::Less ? order < 0 : operation == BinaryOperation::LessEqual ? order <= 0
+                : operation == BinaryOperation::Greater ? order > 0 : order >= 0;
+            return makeBool(value, result, error);
+        }
+        if (type == Kind::String && operation == BinaryOperation::Add) {
+            return concatText(left, right, result, error);
+        }
+        long double a;
+        long double b;
+        if (!number(left, a) || !number(right, b)) {
+            return fail(error, Error::Type);
+        }
+        if (operation == BinaryOperation::Divide || type == Kind::Float32 || type == Kind::Float64) {
+            if ((operation == BinaryOperation::Divide || operation == BinaryOperation::FloorDivide
+                || operation == BinaryOperation::Remainder) && b == 0) {
+                return fail(error, Error::DivisionByZero);
+            }
+            long double value;
+            switch (operation) {
+                case BinaryOperation::Add:
+                    value = a + b;
+                    break;
+                case BinaryOperation::Subtract:
+                    value = a - b;
+                    break;
+                case BinaryOperation::Multiply:
+                    value = a * b;
+                    break;
+                case BinaryOperation::Divide:
+                    value = a / b;
+                    break;
+                case BinaryOperation::FloorDivide:
+                    value = std::floor(a / b);
+                    break;
+                case BinaryOperation::Remainder: {
+                    value = std::fmod(a, b);
+                    if (value != 0 && (value < 0) != (b < 0)) {
+                        value += b;
+                    }
+                    break;
+                }
+                case BinaryOperation::Power:
+                    value = std::pow(a, b);
+                    break;
+                default:
+                    return fail(error, Error::Type);
+            }
+            return makeFloat(Type{type == Kind::Float64 ? Kind::Float64 : Kind::Float32, nullptr, 0},
+                double(value), result, error);
+        }
+        const unsigned bits = width(type);
+        uint64_t raw = 0;
+        if (operation == BinaryOperation::ShiftLeft || operation == BinaryOperation::ShiftRight
+            || operation == BinaryOperation::BitAnd || operation == BinaryOperation::BitOr
+            || operation == BinaryOperation::BitXor) {
+            const uint64_t x = signedKind(type) ? uint64_t(left.signedInteger) : left.unsignedInteger;
+            const uint64_t y = signedKind(type) ? uint64_t(right.signedInteger) : right.unsignedInteger;
+            if ((operation == BinaryOperation::ShiftLeft || operation == BinaryOperation::ShiftRight) && y >= bits) {
+                return fail(error, Error::Range);
+            }
+            if (operation == BinaryOperation::ShiftLeft) {
+                if (signedKind(type)) {
+                    const int64_t input = left.signedInteger;
+                    const uint64_t magnitude = input < 0 ? uint64_t(0) - uint64_t(input) : uint64_t(input);
+                    const uint64_t limit = input < 0 ? uint64_t(1) << (bits - 1) : (uint64_t(1) << (bits - 1)) - 1;
+                    if (magnitude > (limit >> y)) {
+                        return fail(error, Error::Overflow);
+                    }
+                    raw = x << y;
+                }
+                else {
+                    if (x > (mask(bits) >> y)) {
+                        return fail(error, Error::Overflow);
+                    }
+                    raw = x << y;
+                }
+            }
+            else if (operation == BinaryOperation::ShiftRight) {
+                raw = x >> y;
+                if (signedKind(type) && left.signedInteger < 0 && y != 0) {
+                    raw |= UINT64_MAX << (64 - y);
+                }
+            }
+            else {
+                raw = operation == BinaryOperation::BitAnd ? x & y
+                    : operation == BinaryOperation::BitOr ? x | y : x ^ y;
+            }
+            return signedKind(type) ? makeSigned(Type{type, nullptr, 0}, signedBits(raw), result, error)
+                : makeUnsigned(Type{type, nullptr, 0}, raw & mask(bits), result, error);
+        }
+        if (signedKind(type)) {
+            const int64_t x = left.signedInteger;
+            const int64_t y = right.signedInteger;
+            int64_t value = 0;
+            switch (operation) {
+                case BinaryOperation::Add:
+                    if ((y > 0 && x > INT64_MAX - y) || (y < 0 && x < INT64_MIN - y)) {
+                        return fail(error, Error::Overflow);
+                    }
+                    value = x + y;
+                    break;
+                case BinaryOperation::Subtract:
+                    if ((y < 0 && x > INT64_MAX + y) || (y > 0 && x < INT64_MIN + y)) {
+                        return fail(error, Error::Overflow);
+                    }
+                    value = x - y;
+                    break;
+                case BinaryOperation::Multiply:
+                    if (!multiply(x, y, value)) {
+                        return fail(error, Error::Overflow);
+                    }
+                    break;
+                case BinaryOperation::FloorDivide:
+                case BinaryOperation::Remainder: {
+                    if (y == 0) {
+                        return fail(error, Error::DivisionByZero);
+                    }
+                    if (x == INT64_MIN && y == -1) {
+                        return operation == BinaryOperation::Remainder
+                            ? makeSigned(Type{type, nullptr, 0}, 0, result, error)
+                            : fail(error, Error::Overflow);
+                    }
+                    int64_t quotient = x / y;
+                    int64_t remainder = x % y;
+                    if (remainder != 0 && (remainder < 0) != (y < 0)) {
+                        --quotient;
+                        remainder += y;
+                    }
+                    value = operation == BinaryOperation::FloorDivide ? quotient : remainder;
+                    break;
+                }
+                case BinaryOperation::Power: {
+                    if (y < 0) {
+                        return fail(error, Error::Range);
+                    }
+                    int64_t base = x;
+                    uint64_t exponent = uint64_t(y);
+                    value = 1;
+                    while (exponent != 0) {
+                        if ((exponent & 1) && !multiply(value, base, value)) {
+                            return fail(error, Error::Overflow);
+                        }
+                        exponent >>= 1;
+                        if (exponent != 0 && !multiply(base, base, base)) {
+                            return fail(error, Error::Overflow);
+                        }
+                    }
+                    break;
+                }
+                default:
+                    return fail(error, Error::Type);
+            }
+            return makeSigned(Type{type, nullptr, 0}, value, result, error);
+        }
+        const uint64_t x = left.unsignedInteger;
+        const uint64_t y = right.unsignedInteger;
+        uint64_t value = 0;
+        switch (operation) {
+            case BinaryOperation::Add:
+                if (x > UINT64_MAX - y) {
+                    return fail(error, Error::Overflow);
+                }
+                value = x + y;
+                break;
+            case BinaryOperation::Subtract:
+                if (x < y) {
+                    return fail(error, Error::Overflow);
+                }
+                value = x - y;
+                break;
+            case BinaryOperation::Multiply:
+                if (y != 0 && x > UINT64_MAX / y) {
+                    return fail(error, Error::Overflow);
+                }
+                value = x * y;
+                break;
+            case BinaryOperation::FloorDivide:
+            case BinaryOperation::Remainder:
+                if (y == 0) {
+                    return fail(error, Error::DivisionByZero);
+                }
+                value = operation == BinaryOperation::FloorDivide ? x / y : x % y;
+                break;
+            case BinaryOperation::Power: {
+                uint64_t base = x;
+                uint64_t exponent = y;
+                value = 1;
+                while (exponent != 0) {
+                    if ((exponent & 1) && base != 0 && value > UINT64_MAX / base) {
+                        return fail(error, Error::Overflow);
+                    }
+                    if (exponent & 1) {
+                        value *= base;
+                    }
+                    exponent >>= 1;
+                    if (exponent != 0) {
+                        if (base != 0 && base > UINT64_MAX / base) {
+                            return fail(error, Error::Overflow);
+                        }
+                        base *= base;
+                    }
+                }
+                break;
+            }
+            default:
+                return fail(error, Error::Type);
+        }
+        return makeUnsigned(Type{type, nullptr, 0}, value, result, error);
+    }
+
+    /**
+     * @copydoc Operations::unary
+     */
+    bool Operations::unary(UnaryOperation operation, const Value &source, Value &result, Error &error) {
+        Kind type;
+        if (!kind(source, type)) {
+            return fail(error, Error::Type);
+        }
+        if (operation == UnaryOperation::LogicalNot) {
+            return type == Kind::Bool ? makeBool(source.unsignedInteger == 0, result, error) : fail(error, Error::Type);
+        }
+        if (operation == UnaryOperation::Positive) {
+            long double ignored;
+            return number(source, ignored) ? copy(source, result, error) : fail(error, Error::Type);
+        }
+        if (operation == UnaryOperation::Negative) {
+            if (signedKind(type)) {
+                if (source.signedInteger == INT64_MIN) {
+                    return fail(error, Error::Overflow);
+                }
+                return makeSigned(Type{type, nullptr, 0}, -source.signedInteger, result, error);
+            }
+            if (type == Kind::Float32 || type == Kind::Float64) {
+                return makeFloat(Type{type, nullptr, 0}, -source.doubleReal, result, error);
+            }
+            return width(type) != 0 && source.unsignedInteger == 0
+                ? makeUnsigned(Type{type, nullptr, 0}, 0, result, error)
+                : fail(error, Error::Range);
+        }
+        if (width(type) == 0) {
+            return fail(error, Error::Type);
+        }
+        return signedKind(type)
+            ? makeSigned(Type{type, nullptr, 0}, signedBits(~uint64_t(source.signedInteger)), result, error)
+            : makeUnsigned(Type{type, nullptr, 0}, ~source.unsignedInteger & mask(width(type)), result, error);
+    }
+
+    /**
+     * @copydoc Operations::makeNone
+     */
+    bool Operations::makeNone(const Type &type, Value &result, Error &error) {
+        if (!empty(result)) {
+            return fail(error, Error::Ownership);
+        }
+        if (type.kind == Kind::None) {
+            result = scalar(Kind::None);
+            error = Error::None;
+            return true;
+        }
+        if (type.kind != Kind::Option || !type.element) {
+            return fail(error, Error::Type);
+        }
+        Body *value = allocate(vm_, vm_.serverBodies_, vm_.serverBytes_, limits, type, 1, true, error);
+        if (!value) {
+            return false;
+        }
+        value->length = 0;
+        result = owned(value);
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::makeSome
+     */
+    bool Operations::makeSome(const Type &type, Value &source, Value &result, Error &error) {
+        if (&source == &result || !empty(result) || type.kind != Kind::Option || !type.element
+            || !matches(*type.element, source)) {
+            return fail(error, Error::Type);
+        }
+        Value option{};
+        if (!makeNone(type, option, error)) {
+            return false;
+        }
+        Body *value = option.owned;
+        if (!canAttach(value, source, limits.maxOwnedDepth)) {
+            drop(option);
+            return fail(error, Error::Ownership);
+        }
+        value->values[0] = source;
+        if (source.type == Tag::ServerOwned) {
+            source.owned->parent = value;
+        }
+        source = Value{};
+        source.type = Tag::Moved;
+        value->length = 1;
+        updateHeight(value);
+        result = option;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::makeBuffer
+     */
+    bool Operations::makeBuffer(const Type &type, size_t length, Value &result, Error &error) {
+        if (!empty(result)) {
+            return fail(error, Error::Ownership);
+        }
+        if ((type.kind != Kind::Bytes && type.kind != Kind::List)
+            || (type.kind == Kind::List && (length != 0 || !type.element))) {
+            return fail(error, Error::Type);
+        }
+        Body *value = allocate(vm_, vm_.serverBodies_, vm_.serverBytes_, limits, type, length,
+            type.kind == Kind::List, error);
+        if (!value) {
+            return false;
+        }
+        result = owned(value);
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::makeObject
+     */
+    bool Operations::makeObject(const Type &type, Value &result, Error &error) {
+        if (!empty(result) || type.kind != Kind::Object || (type.fieldCount != 0 && !type.fields)) {
+            return fail(error, Error::Type);
+        }
+        Body *value = allocate(vm_, vm_.serverBodies_, vm_.serverBytes_, limits, type, type.fieldCount, true, error);
+        if (!value) {
+            return false;
+        }
+        result = owned(value);
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::initializeField
+     */
+    bool Operations::initializeField(Value &object, uint32_t field, Value &value, Error &error) {
+        Body *target = body(object, Kind::Object);
+        if (!target || field >= target->length || !empty(target->values[field])
+            || !matches(target->type.fields[field], value)) {
+            return fail(error, Error::Type);
+        }
+        if (&object == &value || !canAttach(target, value, limits.maxOwnedDepth)) {
+            return fail(error, Error::Ownership);
+        }
+        target->values[field] = value;
+        if (value.type == Tag::ServerOwned) {
+            value.owned->parent = target;
+        }
+        value = Value{};
+        value.type = Tag::Moved;
+        updateHeight(target);
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::makeText
+     */
+    bool Operations::makeText(const uint8_t *data, size_t size, Value &result, Error &error) {
+        size_t count;
+        if ((!data && size != 0) || !utf8(data, size, count)) {
+            return fail(error, Error::InvalidUtf8);
+        }
+        if (!empty(result)) {
+            return fail(error, Error::Ownership);
+        }
+        Body *value = allocate(vm_, vm_.serverBodies_, vm_.serverBytes_, limits,
+            Type{Kind::String, nullptr, 0}, size, false, error);
+        if (!value) {
+            return false;
+        }
+        if (size != 0) {
+            std::memcpy(value->data, data, size);
+        }
+        result = owned(value);
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::concatText
+     */
+    bool Operations::concatText(const Value &left, const Value &right, Value &result, Error &error) {
+        Body *a = body(left, Kind::String);
+        Body *b = body(right, Kind::String);
+        if (!a || !b) {
+            return fail(error, Error::Type);
+        }
+        if (!empty(result) || a->length > limits.maxContainerLength
+            || b->length > limits.maxContainerLength - a->length) {
+            return fail(error, Error::Capacity);
+        }
+        Body *value = allocate(vm_, vm_.serverBodies_, vm_.serverBytes_, limits, a->type,
+            a->length + b->length, false, error);
+        if (!value) {
+            return false;
+        }
+        if (a->length != 0) {
+            std::memcpy(value->data, a->data, a->length);
+        }
+        if (b->length != 0) {
+            std::memcpy(value->data + a->length, b->data, b->length);
+        }
+        result = owned(value);
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::convertUtf8
+     */
+    bool Operations::convertUtf8(const Value &source, Value &result, Error &error) {
+        Body *value = body(source, Kind::Bytes);
+        if (value) {
+            return makeText(value->data, value->length, result, error);
+        }
+        value = body(source, Kind::String);
+        if (!value) {
+            return fail(error, Error::Type);
+        }
+        Value converted{};
+        if (!empty(result) || !makeBuffer(Type{Kind::Bytes, nullptr, 0}, value->length, converted, error)) {
+            return empty(result) ? false : fail(error, Error::Ownership);
+        }
+        if (value->length != 0) {
+            std::memcpy(converted.owned->data, value->data, value->length);
+        }
+        result = converted;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::length
+     */
+    bool Operations::length(const Value &source, size_t &count, Error &error) {
+        Kind type;
+        if (!kind(source, type) || (type != Kind::String && type != Kind::Bytes && type != Kind::List)) {
+            return fail(error, Error::Type);
+        }
+        size_t value = source.owned->length;
+        if (type == Kind::String && !utf8(source.owned->data, source.owned->length, value)) {
+            return fail(error, Error::InvalidUtf8);
+        }
+        count = value;
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::byteLength
+     */
+    bool Operations::byteLength(const Value &source, size_t &count, Error &error) {
+        if (!body(source, Kind::String) && !body(source, Kind::Bytes)) {
+            return fail(error, Error::Type);
+        }
+        count = source.owned->length;
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::copy
+     */
+    bool Operations::copy(const Value &source, Value &result, Error &error) {
+        if (!empty(result) || &source == &result) {
+            return fail(error, Error::Ownership);
+        }
+        if (source.type == Tag::ServerScalar) {
+            result = source;
+            error = Error::None;
+            return true;
+        }
+        Body *option = body(source, Kind::Option);
+        if (option && copyable(option->type)) {
+            return clone(source, result, error);
+        }
+        return fail(error, Error::Type);
+    }
+
+    /**
+     * @copydoc Operations::move
+     */
+    bool Operations::move(Value &source, Value &result, Error &error) {
+        if (&source == &result || !empty(result)
+            || (source.type != Tag::ServerScalar && source.type != Tag::ServerOwned)) {
+            return fail(error, Error::Ownership);
+        }
+        if (source.type == Tag::ServerOwned && (source.owned->parent || source.owned->vm != &vm_)) {
+            return fail(error, Error::Ownership);
+        }
+        result = source;
+        source = Value{};
+        source.type = Tag::Moved;
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::clone
+     */
+    bool Operations::clone(const Value &source, Value &result, Error &error) {
+        if (!empty(result) || &source == &result) {
+            return fail(error, Error::Ownership);
+        }
+        if (source.type == Tag::ServerScalar) {
+            return copy(source, result, error);
+        }
+        if (source.type != Tag::ServerOwned || source.owned->vm != &vm_) {
+            return fail(error, Error::Type);
+        }
+        Body *original = source.owned;
+        if (original->height > limits.maxOwnedDepth) {
+            return fail(error, Error::Capacity);
+        }
+        Body *duplicate = allocate(vm_, vm_.serverBodies_, vm_.serverBytes_, limits, original->type,
+            original->values ? original->capacity : original->length, original->values != nullptr, error);
+        if (!duplicate) {
+            return false;
+        }
+        duplicate->length = original->length;
+        if (original->data && original->length != 0) {
+            std::memcpy(duplicate->data, original->data, original->length);
+        }
+        for (size_t index = 0; original->values && index < original->length; ++index) {
+            const Value &child = original->values[index];
+            if (empty(child) || !clone(child, duplicate->values[index], error)) {
+                destroy(duplicate, vm_.serverBodies_, vm_.serverBytes_);
+                return empty(child) ? fail(error, Error::Uninitialized) : false;
+            }
+            if (duplicate->values[index].type == Tag::ServerOwned) {
+                duplicate->values[index].owned->parent = duplicate;
+            }
+        }
+        duplicate->height = original->height;
+        result = owned(duplicate);
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::drop
+     */
+    void Operations::drop(Value &value) {
+        if (value.type == Tag::ServerOwned) {
+            Body *root = value.owned;
+            Body *parent = root->parent;
+            value = Value{};
+            value.type = Tag::Moved;
+            destroy(root, vm_.serverBodies_, vm_.serverBytes_);
+            if (parent) {
+                updateHeight(parent);
+            }
+        }
+        value = Value{};
+        value.type = Tag::Moved;
+    }
+
+    /**
+     * @copydoc Operations::replace
+     */
+    bool Operations::replace(Value &target, Value &replacement, Value &previous, Error &error) {
+        if (&target == &replacement || &target == &previous || &replacement == &previous || !empty(previous)
+            || (target.type == Tag::ServerOwned && replacement.type == Tag::ServerOwned
+                && target.owned == replacement.owned)) {
+            return fail(error, Error::Ownership);
+        }
+        Kind type;
+        if (!kind(target, type) || (target.type == Tag::ServerOwned ? !matches(target.owned->type, replacement)
+            : replacement.type != Tag::ServerScalar || replacement.classId != target.classId)) {
+            return fail(error, Error::Type);
+        }
+        Body *parent = target.type == Tag::ServerOwned ? target.owned->parent : nullptr;
+        if ((parent && !canAttach(parent, replacement, limits.maxOwnedDepth))
+            || (!parent && replacement.type == Tag::ServerOwned && replacement.owned->parent)) {
+            return fail(error, Error::Ownership);
+        }
+        previous = target;
+        if (previous.type == Tag::ServerOwned) {
+            previous.owned->parent = nullptr;
+        }
+        target = replacement;
+        if (target.type == Tag::ServerOwned) {
+            target.owned->parent = parent;
+        }
+        replacement = Value{};
+        replacement.type = Tag::Moved;
+        if (parent) {
+            updateHeight(parent);
+        }
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::copyElement
+     */
+    bool Operations::copyElement(const Value &source, int64_t index, Value &result, Error &error) {
+        if (source.type != Tag::ServerOwned) {
+            return fail(error, Error::Type);
+        }
+        Body *container = source.owned;
+        if (container->type.kind != Kind::List && container->type.kind != Kind::Object
+            && container->type.kind != Kind::Bytes && container->type.kind != Kind::Option) {
+            return fail(error, Error::Type);
+        }
+        if (index < 0 && (container->type.kind == Kind::List || container->type.kind == Kind::Bytes)
+            && container->length <= size_t(INT64_MAX)) {
+            index += int64_t(container->length);
+        }
+        if (index < 0 || uint64_t(index) >= container->length) {
+            return fail(error, Error::Range);
+        }
+        return container->type.kind == Kind::Bytes
+            ? makeUnsigned(Type{Kind::Uint8, nullptr, 0}, container->data[index], result, error)
+            : copy(container->values[index], result, error);
+    }
+
+    /**
+     * @copydoc Operations::replaceElement
+     */
+    bool Operations::replaceElement(Value &target, int64_t index, Value &replacement, Value &previous, Error &error) {
+        if (target.type != Tag::ServerOwned || &target == &replacement || &target == &previous || !empty(previous)) {
+            return fail(error, Error::Ownership);
+        }
+        Body *container = target.owned;
+        if (container->type.kind != Kind::List && container->type.kind != Kind::Object
+            && container->type.kind != Kind::Bytes && container->type.kind != Kind::Option) {
+            return fail(error, Error::Type);
+        }
+        if (index < 0 && (container->type.kind == Kind::List || container->type.kind == Kind::Bytes)
+            && container->length <= size_t(INT64_MAX)) {
+            index += int64_t(container->length);
+        }
+        if (index < 0 || uint64_t(index) >= container->length) {
+            return fail(error, Error::Range);
+        }
+        if (container->type.kind == Kind::Bytes) {
+            if (replacement.type != Tag::ServerScalar || replacement.classId != static_cast<uint16_t>(Kind::Uint8)
+                || &replacement == &previous) {
+                return fail(error, Error::Type);
+            }
+            Value old = scalar(Kind::Uint8);
+            old.unsignedInteger = container->data[index];
+            container->data[index] = uint8_t(replacement.unsignedInteger);
+            replacement = Value{};
+            replacement.type = Tag::Moved;
+            previous = old;
+            error = Error::None;
+            return true;
+        }
+        // スカラーを含む子スロットでも、親を明示して深さと循環を検査する。
+        if (!canAttach(container, replacement, limits.maxOwnedDepth)) {
+            return fail(error, Error::Ownership);
+        }
+        if (!replace(container->values[index], replacement, previous, error)) {
+            return false;
+        }
+        if (container->values[index].type == Tag::ServerOwned) {
+            container->values[index].owned->parent = container;
+        }
+        updateHeight(container);
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::append
+     */
+    bool Operations::append(Value &list, Value &value, Error &error) {
+        Body *container = body(list, Kind::List);
+        if (!container || !matches(*container->type.element, value)) {
+            return fail(error, Error::Type);
+        }
+        if (&list == &value || !canAttach(container, value, limits.maxOwnedDepth)) {
+            return fail(error, Error::Ownership);
+        }
+        if (container->length >= limits.maxContainerLength) {
+            return fail(error, Error::Capacity);
+        }
+        if (container->length == container->capacity) {
+            const size_t remaining = limits.maxContainerLength - container->capacity;
+            const size_t growth = container->capacity == 0 ? 1
+                : container->capacity < remaining ? container->capacity : remaining;
+            const size_t capacity = container->capacity + growth;
+            if (vm_.serverBytes_ > limits.maxOwnedBytes
+                || capacity > (limits.maxOwnedBytes - vm_.serverBytes_) / sizeof(Value)) {
+                return fail(error, Error::Capacity);
+            }
+            Value *values = new (std::nothrow) Value[capacity]{};
+            if (!values) {
+                return fail(error, Error::Memory);
+            }
+            for (size_t index = 0; index < container->length; ++index) {
+                values[index] = container->values[index];
+            }
+            delete[] container->values;
+            const size_t extra = (capacity - container->capacity) * sizeof(Value);
+            container->values = values;
+            container->capacity = capacity;
+            container->charge += extra;
+            vm_.serverBytes_ += extra;
+        }
+        container->values[container->length++] = value;
+        if (value.type == Tag::ServerOwned) {
+            value.owned->parent = container;
+        }
+        value = Value{};
+        value.type = Tag::Moved;
+        updateHeight(container);
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::pop
+     */
+    bool Operations::pop(Value &list, Value &result, Error &error) {
+        Body *container = body(list, Kind::List);
+        if (!container || !empty(result) || &list == &result) {
+            return fail(error, Error::Type);
+        }
+        if (container->length == 0) {
+            return fail(error, Error::EmptyList);
+        }
+        Value &last = container->values[container->length - 1];
+        result = last;
+        last = Value{};
+        --container->length;
+        if (result.type == Tag::ServerOwned) {
+            result.owned->parent = nullptr;
+        }
+        updateHeight(container);
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::isSome
+     */
+    bool Operations::isSome(const Value &option, bool &result, Error &error) {
+        Body *container = body(option, Kind::Option);
+        if (!container) {
+            return fail(error, Error::Type);
+        }
+        result = container->length != 0;
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::takeOption
+     */
+    bool Operations::takeOption(Value &option, Value &result, Error &error) {
+        Body *container = body(option, Kind::Option);
+        if (!container || !empty(result) || &option == &result) {
+            return fail(error, Error::Type);
+        }
+        Value previous{};
+        if (!makeNone(container->type, previous, error)) {
+            return false;
+        }
+        Body *output = previous.owned;
+        output->length = container->length;
+        if (container->length != 0) {
+            output->values[0] = container->values[0];
+            if (output->values[0].type == Tag::ServerOwned) {
+                output->values[0].owned->parent = output;
+            }
+            container->values[0] = Value{};
+        }
+        container->length = 0;
+        updateHeight(container);
+        updateHeight(output);
+        result = previous;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::takeSome
+     */
+    bool Operations::takeSome(Value &option, Value &result, Error &error) {
+        Body *container = body(option, Kind::Option);
+        if (!container || !empty(result) || &option == &result) {
+            return fail(error, Error::Type);
+        }
+        if (container->length == 0) {
+            return fail(error, Error::EmptyOption);
+        }
+        result = container->values[0];
+        container->values[0] = Value{};
+        container->length = 0;
+        if (result.type == Tag::ServerOwned) {
+            result.owned->parent = nullptr;
+        }
+        updateHeight(container);
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::resizeBytes
+     */
+    bool Operations::resizeBytes(Value &bytes, size_t count, Error &error) {
+        Body *container = body(bytes, Kind::Bytes);
+        if (!container) {
+            return fail(error, Error::Type);
+        }
+        if (count > limits.maxContainerLength) {
+            return fail(error, Error::Capacity);
+        }
+        if (count <= container->capacity) {
+            if (count > container->length) {
+                std::memset(container->data + container->length, 0, count - container->length);
+            }
+            container->length = count;
+            error = Error::None;
+            return true;
+        }
+        if (vm_.serverBytes_ > limits.maxOwnedBytes || count > limits.maxOwnedBytes - vm_.serverBytes_) {
+            return fail(error, Error::Capacity);
+        }
+        uint8_t *data = new (std::nothrow) uint8_t[count]{};
+        if (!data) {
+            return fail(error, Error::Memory);
+        }
+        if (container->length != 0) {
+            std::memcpy(data, container->data, container->length);
+        }
+        delete[] container->data;
+        const size_t extra = count - container->capacity;
+        vm_.serverBytes_ += extra;
+        container->charge += extra;
+        container->data = data;
+        container->length = count;
+        container->capacity = count;
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::copyBytes
+     */
+    bool Operations::copyBytes(const Value &source, size_t sourceOffset, Value &target,
+        size_t targetOffset, size_t count, Error &error) {
+        Body *input = body(source, Kind::Bytes);
+        Body *output = body(target, Kind::Bytes);
+        if (!input || !output) {
+            return fail(error, Error::Type);
+        }
+        if (sourceOffset > input->length || count > input->length - sourceOffset
+            || targetOffset > output->length || count > output->length - targetOffset) {
+            return fail(error, Error::Range);
+        }
+        if (count != 0) {
+            std::memmove(output->data + targetOffset, input->data + sourceOffset, count);
+        }
+        error = Error::None;
+        return true;
+    }
+
+    /**
+     * @copydoc Operations::readInteger
+     */
+    bool Operations::readInteger(const Value &bytes, size_t offset, const Type &type, ByteOrder order,
+        Value &result, Error &error) {
+        Body *input = body(bytes, Kind::Bytes);
+        const unsigned bits = width(type.kind);
+        if (!input || bits == 0) {
+            return fail(error, Error::Type);
+        }
+        const size_t count = bits / 8;
+        if (offset > input->length || count > input->length - offset) {
+            return fail(error, Error::Range);
+        }
+        uint64_t raw = 0;
+        for (size_t index = 0; index < count; ++index) {
+            const size_t position = order == ByteOrder::LittleEndian ? index : count - index - 1;
+            raw |= uint64_t(input->data[offset + position]) << (index * 8);
+        }
+        if (signedKind(type.kind)) {
+            if (bits < 64 && (raw & (uint64_t(1) << (bits - 1))) != 0) {
+                raw |= ~mask(bits);
+            }
+            return makeSigned(type, signedBits(raw), result, error);
+        }
+        return makeUnsigned(type, raw, result, error);
+    }
+
+    /**
+     * @copydoc Operations::writeInteger
+     */
+    bool Operations::writeInteger(Value &bytes, size_t offset, const Type &type, ByteOrder order,
+        const Value &value, Error &error) {
+        Body *output = body(bytes, Kind::Bytes);
+        const unsigned bits = width(type.kind);
+        if (!output || bits == 0 || !matches(type, value)) {
+            return fail(error, Error::Type);
+        }
+        const size_t count = bits / 8;
+        if (offset > output->length || count > output->length - offset) {
+            return fail(error, Error::Range);
+        }
+        const uint64_t raw = signedKind(type.kind) ? uint64_t(value.signedInteger) : value.unsignedInteger;
+        for (size_t index = 0; index < count; ++index) {
+            const size_t position = order == ByteOrder::LittleEndian ? index : count - index - 1;
+            output->data[offset + position] = uint8_t(raw >> (index * 8));
+        }
+        error = Error::None;
+        return true;
+    }
+}
+
+/**
+ * @brief 外部の型表を読まず、サーバー本体を全て解放する。親子は一覧に一回ずつ存在する。
+ */
+void BytecodeVM::clearServerValues() {
+    while (serverBodies_) {
+        ServerValues::Body *value = serverBodies_;
+        serverBodies_ = value->next;
+        delete[] value->values;
+        delete[] value->data;
+        delete value;
+    }
+    serverBytes_ = 0;
+}
+
+/**
+ * @copydoc BytecodeVM::~BytecodeVM
+ */
+BytecodeVM::~BytecodeVM() {
+    clearServerValues();
+}
