@@ -667,6 +667,41 @@ export class FormalBorrowWithStatement extends Statement {
 }
 
 /**
+ * 型付きストアの解決with。内部結果は保存できず、成功を確認した経路だけvalueを借用できる。
+ * 本体はNoneの場合も実行する。通常のOptionやユーザー定義コンテキストマネージャーにはしない。
+ */
+export class FormalStoreResolveStatement extends Statement {
+    /**
+     * @brief 一度だけ評価するストア・ハンドルと、範囲内の別名を保持する。
+     * @param kind sharedならresolve、mutableならresolve_mut。
+     * @param store 解決するStore[T]の式。
+     * @param handle WeakRef[T]の式。ストアを評価した後に評価する。
+     * @param binding このwithの中でだけ有効な内部結果の別名。
+     * @param block 存在確認と対象の利用を行う文列。
+     */
+    constructor(public readonly kind: "shared" | "mutable", public readonly store: Term,
+        public readonly handle: Term, public readonly binding: RefVar, public readonly block: BlockStatement) {
+        super();
+    }
+
+    /**
+     * @brief ストア・ハンドル・別名・本体を木の走査に含める。
+     * @return 評価順に並べた直接の子ノード。
+     */
+    get children(): AbstractSyntaxNode[] {
+        return [this.store, this.handle, this.binding, this.block];
+    }
+
+    /**
+     * @brief 解決withを元の種別と字下げで再生成する。
+     * @return ストア・ハンドル・別名を保持したPythonソース。
+     */
+    toString(): string {
+        return this._str ??= `with ${this.store}.${this.kind === "shared" ? "resolve" : "resolve_mut"}(${this.handle}) as ${this.binding}:\n${formatSuite(this.block)}`;
+    }
+}
+
+/**
  * 条件式とif・elif・elseの文列を持つ分岐文。
  */
 export class IfStatement extends Statement {

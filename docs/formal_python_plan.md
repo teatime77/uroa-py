@@ -1,6 +1,6 @@
 # Formal Pythonの修正計画
 
-2026年12月5日。状態：メモリ管理仕様に合わせた修正計画。1-A〜1-Cのコードを反映し、ビルド・実行確認は未実施。
+2026年12月5日。状態：メモリ管理仕様に合わせた修正計画。1-A〜1-Dの解析・検査を反映し、ビルド・実行確認は未実施。
 
 Formalは、形式仕様・自動証明を見据えたPythonの言語機能・解析基盤の名称であり、対象分野を限定しない。本書は現行のPython解析器へ追加する言語機能とRust生成までの修正順序を整理し、第3段階では[アプリサーバー開発仕様](formal_design.md)への適用を扱う。メモリ管理は[メモリ管理仕様・実装計画](formal_memory_model.md)を優先し、「単一所有権の森＋スコープ付き借用＋世代番号付き弱参照」に従う。型の表記は同仕様のBorrow／MutBorrow、list／bytes、WeakRef／ObjectIDへ統一する。
 
@@ -30,7 +30,7 @@ Formal Pythonの実行先は生成Rustとし、第1段階ではPythonの解析�
 | 型解析 | `semantic.ts`の`PythonType`はint・float・str・none・object等。関数の呼出し箇所を通じて単一の引数型・戻り値型を推論する。 | 所有・借用の区別、明示した関数署名、制御フローごとの初期化・移動状態を追加する。 |
 | 型注釈 | `annotationType()`は通常実行でint・float・None、Remote専用解析でstrも扱う。 | クラス型、コンテナ型、追加の数値型を署名へ書けるようにする。 |
 | オブジェクト・配列 | 代入・引数・returnは本体参照を共有し、循環参照も許す。ndarrayはfloat32・uint8・object、確保後の形状は固定。 | Formal用では暗黙の共有を認めず、所有するコンテナと借用を区別する。 |
-| 長寿命の非所有参照 | Formal用の型付きストア・世代番号付きWeakRefは未実装。 | 所有型と別のWeakRef、解決時の検査、削除・再利用時の無効化が必要。 |
+| 長寿命の非所有参照 | Formal用の型付きストア・WeakRefは1-Dで型・寿命検査と中間操作表まで対応。 | 動的なID・世代・生存の検査と失効は第2段階の生成Rustで実装する。 |
 | メモリ | `BytecodeHeap`の移動しないヒープとマーク＆スイープGC。`BytecodeVM::ret()`は値スロットを戻し、本体は共有する。 | Rust側は所有値の破棄で解放する。既存VMのGCを無条件に削除しない。 |
 | スタック | `Value`の配列が引数・局所変数・一時値を保持し、`Frame`が呼出し元の状態を保持する。本体は別のヒープ。 | 独立したフレーム別「データスタック」を前提に変更しない。Rustの配置をVMの配置へ合わせる必要もない。 |
 | 数値 | VMの基本はint32とfloat32。整数の範囲、ゼロ除算、浮動小数点の非有限値等を検査する。True／Falseは意味解析上int。 | Formal用のbool、64bit整数、バイナリ用符号なし整数を追加する。既存数値型の幅は黙って変えない。 |
@@ -327,11 +327,11 @@ Rustの構文へ置換する前に、次の観測可能な動作を固定する�
 
 1-Bの宣言専用formal-stage-1b.d.tsを[実装の入口](../web/diagram/ts/python/formal-stage-1b.ts)へ置き換え、[型・操作表](../web/diagram/ts/python/formal-types.ts)、[本体解析](../web/diagram/ts/python/formal-body.ts)、[所有権・初期化検査](../web/diagram/ts/python/ownership.ts)を追加した。APIの具体的な契約はこれらのソースコメントを正本とする。
 
-出力を生成しないTypeScript型チェック（Web本体・DL CLI）は成功した。ビルド、実行・ブラウザー・通信・実機確認、新規の模擬テストは未実施。1-D以降のストア・例外構文の検査、およびRust生成・実行への接続は未実装であり、1-Cまでの解析結果は実行可能なプログラムではない。
+出力を生成しないTypeScript型チェック（Web本体・DL CLI）は成功した。ビルド、実行・ブラウザー・通信・実機確認、新規の模擬テストは未実施。1-E以降の例外構文等の検査、およびRust生成・実行への接続は未実装であり、1-Dまでの解析結果は実行可能なプログラムではない。
 
 1-Cのformal-stage-1c.d.tsを[解析入口](../web/diagram/ts/python/formal-stage-1c.ts)へ置き換え、[借用の型・操作表](../web/diagram/ts/python/borrow-types.ts)と[借用の解決・検査](../web/diagram/ts/python/borrow.ts)を実装した。借用withは既存の構文解析へ、所有権と借用の検査は同じ制御フローへ接続した。具体的な契約は対応するソースコメントを正本とする。ビルド・実行確認は未実施であり、実ロック・ストア解決・例外構文とRust生成・実行への接続は後続段階である。
 
-1-Dは[型・解析・操作表の宣言](../web/diagram/ts/python/formal-stage-1d.d.ts)を追加した。型付きストア、世代番号付きハンドル、登録・スコープ付き解決・取出し・削除の契約は各宣言のソースコメントに記載した。宣言のみであり、構文・型の解決、借用検査、Rust生成・実行への接続は未実装。実行用モジュールの公開とビルドは行っていない。
+1-Dのformal-stage-1d.d.tsを[解析入口](../web/diagram/ts/python/formal-stage-1d.ts)へ置き換え、[型・操作表](../web/diagram/ts/python/store-types.ts)と[ストア・解決結果の解析と検査](../web/diagram/ts/python/stores.ts)を実装した。Storeの注釈・組込みと解決withを既存の構文・型解析へ、成功確認と所有効果を既存の所有権・借用フローへ接続した。具体的な契約は各ソースコメントを正本とする。動的なストアID・世代・生存の検査、Rust生成・実行への接続は第2段階であり、今回の実装は解析・検査と中間操作表まで。ビルド・実行確認は未実施。
 
 1-Bからメモリ操作の中間表現と成功・失敗の契約を導入し、1-C〜1-Eで借用・弱参照・全脱出経路への対応を揃える。検査未完成の中間成果物はFormal用の正式実行入口として公開しない。
 
@@ -372,7 +372,7 @@ DBスキーマやRPC公開指定の記法は、この段階の別計画で決め
 | [formal-language.ts](../web/diagram/ts/python/formal-language.ts)、[formal-semantic.ts](../web/diagram/ts/python/formal-semantic.ts) | 1-Aの公開入口と宣言・署名解析。構文・型注釈だけを解析し、コード生成可能な結果とは区別する。 |
 | [formal-stage-1b.ts](../web/diagram/ts/python/formal-stage-1b.ts)、[formal-body.ts](../web/diagram/ts/python/formal-body.ts) | 1-Bの公開入口と本体の型・変数・組込み操作の解決。 |
 | [formal-stage-1c.ts](../web/diagram/ts/python/formal-stage-1c.ts)、[borrow.ts](../web/diagram/ts/python/borrow.ts)、[borrow-types.ts](../web/diagram/ts/python/borrow-types.ts) | 1-Cの借用元・範囲・競合・再借用・ガード寿命と、所有権と統合した終了操作。コード生成・実行への接続は未実装。 |
-| [formal-stage-1d.d.ts](../web/diagram/ts/python/formal-stage-1d.d.ts) | 1-Dのストア型・弱参照・解決with・存在確認・統合操作表と解析入口の宣言。実装は未着手。 |
+| [formal-stage-1d.ts](../web/diagram/ts/python/formal-stage-1d.ts)、[stores.ts](../web/diagram/ts/python/stores.ts)、[store-types.ts](../web/diagram/ts/python/store-types.ts) | 1-Dのストア型・弱参照・解決with・存在確認と、所有・借用と統合した操作表。動的なID・世代の検査と失効は第2段階のRustへ接続する。 |
 | [ownership.ts](../web/diagram/ts/python/ownership.ts) | 1-Bの所有・初期化・移動・dropと分岐・反復の検査。1-Cのborrow.tsも同じフロー・評価位置を使う。実行時の配置へ依存しない。 |
 | [formal-types.ts](../web/diagram/ts/python/formal-types.ts) | 型付き解析結果と少数のメモリ操作、所有先、成功・失敗時の解放契約。memory-ir.tsの配置案をここへまとめ、後続段階で借用範囲・ガード・effectsを加える。 |
 | `web/diagram/ts/python/formal-api.ts`（新規案） | Borrow／MutBorrow、list／bytes、WeakRef／ObjectID、型付きストアとガードの宣言。各APIの所有・借用・失敗・effectsを記述。既存の機器API定義とは役割を分ける。 |

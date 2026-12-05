@@ -30,10 +30,20 @@ export type FormalType =
     }
     | {
         /**
-         * 一つの要素型または参照先型を持つ組込み型。storeは1-Dの宣言のみで、注釈解決は未接続。
+         * 一つの要素型または参照先型を持つ組込み型。Storeはスロット列と要素を単一所有する。
          */
         kind: "list" | "option" | "borrow" | "mutBorrow" | "weakRef" | "objectId" | "store";
         /** 解決済みの要素型または参照先型。 */
+        target: FormalType;
+    }
+    | {
+        /**
+         * 解決withでだけ作る内部値。型注釈・所有コンテナ・返却には公開しない。
+         */
+        kind: "resolution";
+        /**
+         * 存在確認後に借用できる型。
+         */
         target: FormalType;
     };
 
@@ -121,9 +131,9 @@ const simpleTypes = new Map<string, FormalType>([
 ]);
 
 /** 型引数を一つ持つ組込み型。WeakRefとObjectIDは別の型として保持する。 */
-const genericTypes = new Map<string, "list" | "option" | "borrow" | "mutBorrow" | "weakRef" | "objectId">([
+const genericTypes = new Map<string, "list" | "option" | "borrow" | "mutBorrow" | "weakRef" | "objectId" | "store">([
     ["list", "list"], ["Option", "option"], ["Borrow", "borrow"],
-    ["MutBorrow", "mutBorrow"], ["WeakRef", "weakRef"], ["ObjectID", "objectId"]
+    ["MutBorrow", "mutBorrow"], ["WeakRef", "weakRef"], ["ObjectID", "objectId"], ["Store", "store"]
 ]);
 
 /** formalでは提供しない動的なコード読込み・実行の名前。 */

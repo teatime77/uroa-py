@@ -302,9 +302,9 @@ class BytecodeGenerator {
         /** RPC専用生成だけに許す。単独実行の入口では必ずfalse。 */ remoteDraft = false) {
         this.module = analysis.module;
         const module = this.module;
-        // 宣言解析だけのformalソースを、所有権検査のない通常VMへ流さない。
+        // Formalの解析・Rust生成用のソースを、通常VMのバイトコードへ渡さない。
         if (module.profile !== "standard") {
-            throw new SyntaxError("formalのコード生成は未対応です。現在は1-Aの宣言解析だけを利用できます");
+            throw new SyntaxError("formalソースは通常VM用のバイトコードへ生成できません。Formalの解析入口を使用してください");
         }
         // 意味解析は診断を蓄積して正常に戻るため、部分的な解析結果を命令へ変換する前に拒否する。
         // generateAssembly/generateBytecodeの両入口とBLE送信元に共通の境界。契約はsemantic.tsを参照。

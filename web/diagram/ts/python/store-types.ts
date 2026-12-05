@@ -1,24 +1,20 @@
 /**
- * Formalの1-Dで追加する型付きストア・弱参照の解析と操作表の宣言。
- * 実装時はformal-semantic/formal-bodyへStoreの型・組込み解決を、borrowへ解決結果の寿命検査を接続する。
- * 実行用モジュールは提供しない。実行時のストアとハンドルは第2段階でRustへ接続する。
+ * Formalの1-Dのストア型・解決結果・中間操作と、Rust生成へ渡す実行時契約。
  */
-import { Statement } from "./syntax.js";
-import type {
-    AbstractSyntaxNode, App, BlockStatement, RefVar, Term
-} from "./syntax.js";
+import type { AbstractSyntaxNode, App, Term, FormalStoreResolveStatement } from "./syntax.js";
 import type { PythonDiagnostic } from "./semantic.js";
 import type { FormalDeclarationAnalysis, FormalType } from "./formal-semantic.js";
 import type { FormalPlace, FormalVariable } from "./formal-types.js";
 import type {
     FormalBorrow, FormalBorrowAnalysis, FormalBorrowBodyAnalysis, FormalBorrowFlowState,
-    FormalBorrowKind, FormalBorrowOperation, FormalBorrowScope, FormalGuardLifetime
+    FormalBorrowOperation, FormalBorrowScope, FormalGuardLifetime
 } from "./borrow-types.js";
 
 /**
  * Store[T]はスロット列と格納値を単一所有する。コピー・cloneで登録対象やストアIDを複製しない。
  * 移動では同じストアの同一性を維持し、破棄では全ハンドルを失効させる。
- * storeという型区分は宣言のみ。現行の型注釈の解決表へStore名を登録する処理はまだない。
+ * ストアIDは0を使わず再利用しない。ID枯渇時は登録前に失敗し、周回させない。
+ * 所有する親の上書き・dropでも部分木内のストアを失効させてから解放する。
  */
 export type FormalStoreType = {
     /**
@@ -56,56 +52,6 @@ export interface FormalWeakHandle {
 }
 
 /**
- * with store.resolve(handle) as candidate: / resolve_mut版の専用AST。
- * 本体は常に実行し、candidate.is_some()またはis not Noneで成功を確認した経路だけcandidate.valueを使う。
- * candidateは内部の任意借用結果であり、通常の保存可能なOption[Borrow[T]]にはしない。
- */
-export declare class FormalStoreResolveStatement extends Statement {
-    /**
-     * 読取り解決か可変解決か。
-     */
-    readonly kind: FormalBorrowKind;
-    /**
-     * 一度だけ評価するStore[T]の式。
-     */
-    readonly store: Term;
-    /**
-     * ストアの評価後、一度だけ評価するWeakRef[T]の式。
-     */
-    readonly handle: Term;
-    /**
-     * このwithの中でだけ有効な解決結果の別名。
-     */
-    readonly binding: RefVar;
-    /**
-     * 有効・無効の双方を扱う文列。
-     */
-    readonly block: BlockStatement;
-
-    /**
-     * @brief 解決種別・ストア・ハンドル・別名・本体を保持する。
-     * @param kind sharedならresolve、mutableならresolve_mut。
-     * @param store 型付きストアの式。
-     * @param handle その要素型を対象とする弱参照の式。
-     * @param binding 範囲内だけで有効な解決結果の別名。
-     * @param block 存在確認と対象へのアクセスを行う文列。
-     */
-    constructor(kind: FormalBorrowKind, store: Term, handle: Term, binding: RefVar, block: BlockStatement);
-
-    /**
-     * @brief ストア・ハンドル・別名・本体を構文上の評価順で返す。
-     * @return 親参照と元位置の走査へ含める直接の子ノード。
-     */
-    get children(): AbstractSyntaxNode[];
-
-    /**
-     * @brief resolveまたはresolve_mutの専用withを再生成する。
-     * @return 解決種別・別名・本体の字下げを保ったPythonソース。
-     */
-    toString(): string;
-}
-
-/**
  * 一つの解決結果と、ストア・対象・ガードに依存する寿命。
  * ストアの借用は解決前からwith終了まで、対象の借用は成功経路でだけ有効とする。
  * 初期版は同じストアの別スロットも重なるものとし、借用中の挿入・削除・再配置・破棄を拒否する。
@@ -125,6 +71,7 @@ export interface FormalStoreResolution {
     store: FormalPlace;
     /**
      * 評価済みハンドルを保持する元の式。
+     * 開始時の識別子を内部結果へコピーし、本体で元の変数が変わっても再評価しない。
      */
     handle: Term;
     /**
@@ -180,6 +127,7 @@ export type FormalStoreCall =
         store: Term;
         /**
          * 新しい一時所有値または明示的なmove/clone。
+         * insert(move(x))は独立したmoveの実行を遅延し、store-insertが成功時だけxを消費する。
          */
         value: Term;
         /**
@@ -222,7 +170,7 @@ export type FormalStoreCall =
 
 /**
  * Storeの型・組込み・解決withを含めて本体を解決した結果。
- * 実装時に既存の型・署名・本体解析を拡張して作り、未対応の1-C診断を捨てて後付けしない。
+ * 既存の型・署名・本体解析を拡張して作り、前段の診断も保持する。
  */
 export interface FormalStoreBodyAnalysis extends FormalBorrowBodyAnalysis {
     /**
@@ -260,8 +208,27 @@ export interface FormalStoreFlowState {
 /**
  * 所有・借用と統合する1-Dの操作。各APIは全ての失敗する検査・確保を終えてから所有権を移す。
  * dropは既存の中間操作を使い、所有部分木内のストアも登録解除してから解放する契約をRust生成へ渡す。
+ * insertは型・容量・深さ・確保・空きスロットを検査した後に所有inputを移す。失敗時はinputを保持する。
+ * Copy型のinputは独立した値を格納し、WeakRefは識別子をそのままコピーする。
+ * resolveはストアID・型・範囲・占有・世代を照合し、無効なら通常のNoneとする。
+ * take/removeは世代を更新してから値を移動・解放する。世代は1から始め、u64上限到達時は永久欠番にする。
+ * 世代の周回は禁止し、再配置でも識別子の意味を変えない。これらの動的検査は第2段階のRustで実装する。
  */
 export type FormalStoreOperation = FormalBorrowOperation
+    | {
+        /**
+         * 存在確認後に対象の借用を開始する。既に開始済みなら同じビューを使う。
+         */
+        kind: "store-borrow-value";
+        /**
+         * valueを読む評価位置。
+         */
+        node: AbstractSyntaxNode;
+        /**
+         * 型・元のストア借用・存在確認に結び付いた内部結果。
+         */
+        resolution: FormalStoreResolution;
+    }
     | {
         /**
          * 空のストアを生成する。
@@ -432,117 +399,41 @@ export interface FormalStoreAnalysis {
 }
 
 /**
- * @brief Store[T]とWeakRef[T]の型・静的組込み・解決withを既存の本体解析へ統合する予定のクラス。
- */
-export declare class FormalStoreBodyAnalyzer {
-    /**
-     * 1-Aで解決した宣言・署名。実装時にはStoreの注釈解決も含める。
-     */
-    private readonly declarations: FormalDeclarationAnalysis;
-
-    /**
-     * @brief 既存の宣言と診断を引き継ぎ、ストア操作の本体解析を準備する。
-     * @param declarations Storeの注釈も含めて解決する宣言・署名の解析結果。
-     */
-    constructor(declarations: FormalDeclarationAnalysis);
-
-    /**
-     * @brief Store[T]、WeakRef[T]、内部解決結果の型・対象・借用範囲を結び付ける。
-     * @return 前段の診断とストア操作の解決結果を含む本体解析結果。
-     */
-    analyze(): FormalStoreBodyAnalysis;
-}
-
-/**
- * @brief 登録・世代管理・成功確認を、1-Cの所有権・借用と同じフローで検査する予定のクラス。
- */
-export declare class FormalStoreChecker {
-    /**
-     * 型付きストアと解決先を含む本体。
-     */
-    private readonly body: FormalStoreBodyAnalysis;
-
-    /**
-     * @brief 型とストア操作の解決結果を引き継ぐ。
-     * @param body 前段の診断・ストア型・解決結果を持つ本体解析結果。
-     */
-    constructor(body: FormalStoreBodyAnalysis);
-
-    /**
-     * @brief move、登録、成功分岐、削除、借用終了を一体で検査する。
-     * @return 元位置付きの診断・フロー状態・統合操作表を持つ1-Dの結果。
-     */
-    analyze(): FormalStoreAnalysis;
-
-    /**
-     * @brief 登録する値の型・所有元・競合借用と、失敗時の所有権保持を検査する。
-     * @param app insertの呼出し位置。
-     * @param state 登録直前の所有・借用・解決の状態。
-     */
-    private checkInsert(app: App, state: FormalStoreFlowState): void;
-
-    /**
-     * @brief 解決の型・ストア借用・ガード寿命と、対象を使う前の存在確認を検査する。
-     * @param resolution 対象と寿命を結び付けた解決結果。
-     * @param state 解決または参照直前のフロー状態。
-     */
-    private checkResolution(resolution: FormalStoreResolution, state: FormalStoreFlowState): void;
-
-    /**
-     * @brief 未登録値や登録対象の一部分からweak_refを作る操作を拒否する。
-     * @param value 弱参照を生成しようとする式。
-     * @param state 登録対象への借用と存在確認の状態。
-     */
-    private checkWeakRef(value: Term, state: FormalStoreFlowState): void;
-
-    /**
-     * @brief 解決結果の内部借用の保存・返却・範囲外使用と、Storeのコピー・cloneを拒否する。
-     * @param node 検査する代入・返却・呼出し等の位置。
-     * @param state 対象位置のフロー状態。
-     */
-    private checkEscape(node: AbstractSyntaxNode, state: FormalStoreFlowState): void;
-
-    /**
-     * @brief 所有部分木の破棄前にストアの借用と登録解除の順序を検査する。
-     * @param place 破棄する所有値の格納先。
-     * @param state 破棄直前のフロー状態。
-     */
-    private checkDrop(place: FormalPlace, state: FormalStoreFlowState): void;
-}
-
-/**
  * @brief Store[T]の要素型を取得する。
  * @param type 調べる型。
- * @return StoreならT。それ以外ならundefined。
+ * @return StoreならT、それ以外ならundefined。
  */
-export declare function getFormalStoreElementType(type: FormalType): FormalType | undefined;
+export function getFormalStoreElementType(type: FormalType): FormalType | undefined {
+    return type.kind === "store" ? type.target : undefined;
+}
 
 /**
- * @brief 型引数や所有フィールドに借用・errorを含まない、登録可能な型かを調べる。
- * @param type スロットが所有する型。
- * @param declarations クラスの所有フィールドを調べる宣言と署名。
- * @return 登録する型として有効ならtrue。型の再帰は宣言の同一性で打ち切る。
+ * @brief 所有フィールドと型引数をたどり、ストアに登録できる型かを調べる。
+ * @param type 登録する所有値の型。
+ * @param declarations クラスフィールドを解決した宣言表。
+ * @return 借用・内部解決結果・errorを含まず、フィールドも登録可能ならtrue。
  */
-export declare function canStoreFormalType(type: FormalType, declarations: FormalDeclarationAnalysis): boolean;
+export function canStoreFormalType(type: FormalType, declarations: FormalDeclarationAnalysis): boolean {
+    const visited = new Set<object>();
+    /**
+     * @brief クラスの再帰を宣言の同一性で打ち切り、格納できない型を検出する。
+     * @param current 現在調べる型。
+     * @return 所有する部分と型引数が登録可能ならtrue。
+     */
+    const visit = (current: FormalType): boolean => {
+        if (["borrow", "mutBorrow", "resolution", "error"].includes(current.kind)) {
+            return false;
+        }
+        if (current.kind === "class") {
+            if (visited.has(current.declaration)) {
+                return true;
+            }
+            visited.add(current.declaration);
+            const signature = declarations.classes.get(current.declaration.name);
+            return signature !== undefined && [...signature.fields.values()].every(field => visit(field.type));
+        }
+        return !("target" in current) || visit(current.target);
+    };
+    return visit(type);
+}
 
-/**
- * @brief ストア・弱参照・専用withを含めて本体を型解決する予定の入口。
- * @param declarations Storeも含めて解決する宣言と署名。
- * @return 前段の診断を保持した、ストア操作を含む本体解析結果。
- */
-export declare function analyzeFormalStoreBodies(declarations: FormalDeclarationAnalysis): FormalStoreBodyAnalysis;
-
-/**
- * @brief 型付きストアを所有・借用・存在確認と同じフローで検査する予定の入口。
- * @param body 解決済みの型・ストア・弱参照・スコープを持つ本体。
- * @return 1-Dまでの診断・状態・統合操作表。
- */
-export declare function analyzeFormalStores(body: FormalStoreBodyAnalysis): FormalStoreAnalysis;
-
-/**
- * @brief formalソースの1-A〜1-Dを同期で解析する予定の入口。
- * @param source 解析するPythonソース文字列。
- * @return ストア・弱参照の検査までの結果。生成・実行・自動証明は行わない。
- * @throws {SyntaxError} 構文が不正な場合。意味エラーはdiagnosticsへ蓄積する。
- */
-export declare function analyzeFormalStage1D(source: string): FormalStoreAnalysis;

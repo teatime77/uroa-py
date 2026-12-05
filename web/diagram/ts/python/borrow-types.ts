@@ -5,7 +5,7 @@ import type { AbstractSyntaxNode, App, BlockStatement, Fn, RefVar, Term, Variabl
 import type { PythonDiagnostic } from "./semantic.js";
 import type { FormalType } from "./formal-semantic.js";
 import type { FormalBodyAnalysis, FormalFlowState, FormalMemoryOperation, FormalOwnershipAnalysis, FormalPlace, FormalVariable } from "./formal-types.js";
-import type { FormalStoreResolveStatement } from "./formal-stage-1d.js";
+import type { FormalStoreResolveStatement } from "./syntax.js";
 
 
 /** 同時に複数持てる読取り借用と、一つだけ持てる排他的な可変借用。 */
@@ -22,7 +22,7 @@ export interface FormalBorrowScope {
     /** 対応する寿命の種類。 */
     kind: "call" | "function" | "block";
     /**
-     * 呼出し、関数、借用with、または1-Dの解決with（宣言のみ）。
+     * 呼出し、関数、借用with、またはストアの解決with。
      */
     node: App | Fn | FormalBorrowWithStatement | FormalStoreResolveStatement;
     /** この寿命を包含する範囲。 */
@@ -121,8 +121,11 @@ export type FormalBorrowOperation = FormalMemoryOperation
         node: AbstractSyntaxNode;
         /** 再借用ではparentが必須。 */
         borrow: FormalBorrow;
-        /** 添字のある場所では、コンテナ評価後かつ添字評価前に開始する。省略時は値評価の直後。 */
-        phase?: "before-index";
+        /**
+         * コンテナ評価後の添字評価前、またはストア評価後のハンドル評価前に開始する。
+         * 省略時は値評価の直後。解決中のストアをハンドルの評価からも保護する。
+         */
+        phase?: "before-index" | "before-handle";
     }
     | {
         /** 子の借用を先に終了し、最後の子の終了後に元の可変借用を再開する。 */

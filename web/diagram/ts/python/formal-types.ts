@@ -83,12 +83,13 @@ export interface FormalPlace {
 }
 
 /**
- * コンパイラが直接認識する1-Bの組込み操作。ユーザー関数として別名化・再定義しない。
+ * コンパイラが直接認識する1-B〜1-Dの組込み操作。ユーザー関数として別名化・再定義しない。
  * 引数の型、更新対象、所有権の移転先と成功・失敗時の状態を本体解析で確定する。
- * 借用の生成・ストアの操作・OS APIはここへ含めない。
+ * 借用・ストア操作も静的に解決する。実OS APIはここへ含めない。
  */
 export type FormalBuiltinOperation =
     | "borrow" | "borrow-mut"
+    | "new-store" | "store-insert" | "store-take" | "store-remove" | "store-weak-ref" | "store-is-some"
     | "move" | "clone" | "replace" | "drop"
     | "convert-number" | "len" | "byte-length"
     | "new-bytes" | "new-list" | "new-option" | "new-string"
@@ -156,7 +157,10 @@ export interface FormalValueState {
     availability: FormalAvailability;
     /** 構築中のselfの初期化済みフィールド。合流では全経路の共通部分だけを残す。 */
     initializedFields: ReadonlySet<string>;
-    /** Optionの内容を直接取り出せるか。検査後でも更新・移動でunknownへ戻す。 */
+    /**
+     * Optionまたは内部解決結果の存在確認。所有Optionは更新・移動でunknownへ戻す。
+     * 内部解決結果は専用withの借用中だけ固定され、通常の保存可能なOptionとは区別する。
+     */
     option: "some" | "none" | "unknown";
     /** 固定フィールド経路ごとのOption検査結果。添字の同一性は証明せず、更新・呼出しで無効化する。 */
     optionFields?: ReadonlyMap<string, "some" | "none">;
@@ -264,7 +268,7 @@ export interface FormalOwnershipAnalysis {
 /**
  * @brief 所有する値とコピー可能な値を区別する。借用を所有コンテナへ隠してもownedにはしない。
  * @param type 検査・分類する型。
- * @return copy・owned・borrowed・invalidの区分。Optionは内容の区分に従う。
+ * @return copy・owned・borrowed・invalidの区分。Optionは内容に従い、内部解決結果はborrowed。
  */
 export function getFormalValueMode(type: FormalType): FormalValueMode {
     switch (type.kind) {
@@ -275,6 +279,7 @@ export function getFormalValueMode(type: FormalType): FormalValueMode {
             return "copy";
         case "borrow":
         case "mutBorrow":
+        case "resolution":
             return "borrowed";
         case "error":
             return "invalid";
@@ -342,10 +347,10 @@ export function parseFormalIntegerLiteral(text: string, type: FormalIntegerType,
 }
 
 /**
- * @brief 型の再帰は宣言の同一性で打ち切り、借用と診断用errorを含む値は複製しない。
+ * @brief 型の再帰は宣言の同一性で打ち切り、Store・借用・内部結果を含む所有値は複製しない。
  * @param type 検査・分類する型。
  * @param declarations 1-Aで解決した宣言・クラス・関数署名と診断。
- * @return 所有する部分に借用・errorを含まず、クラスの所有フィールドも複製できればtrue。
+ * @return 所有する部分にStore・借用・内部結果・errorを含まず、所有フィールドも複製できればtrue。
  */
 export function canCloneFormalType(type: FormalType, declarations: FormalDeclarationAnalysis): boolean {
     const visited = new Set<object>();
@@ -355,7 +360,8 @@ export function canCloneFormalType(type: FormalType, declarations: FormalDeclara
      * @return 現在の型と所有フィールドを複製できればtrue。
      */
     const check = (current: FormalType): boolean => {
-        if (current.kind === "borrow" || current.kind === "mutBorrow" || current.kind === "error") {
+        if (current.kind === "borrow" || current.kind === "mutBorrow" || current.kind === "error"
+            || current.kind === "store" || current.kind === "resolution") {
             return false;
         }
         if (current.kind === "class") {
@@ -366,6 +372,7 @@ export function canCloneFormalType(type: FormalType, declarations: FormalDeclara
             const signature = declarations.classes.get(current.declaration.name);
             return signature !== undefined && [...signature.fields.values()].every(field => check(field.type));
         }
+        // WeakRef・ObjectIDは対象をたどらず識別子だけをコピーする。
         return current.kind === "list" || current.kind === "option" ? check(current.target) : true;
     };
     return check(type);

@@ -1,6 +1,6 @@
 /** Formalの本体へ借用元・寿命を付け、1-Bの所有権と同じ制御フローで検査する。 */
 import {
-    AbstractSyntaxNode, App, BlockStatement, CallStatement, Fn, FormalBorrowWithStatement,
+    AbstractSyntaxNode, App, BlockStatement, CallStatement, Fn, FormalBorrowWithStatement, FormalStoreResolveStatement,
     IfStatement, KeywordArgument, Module, RefVar, Statement, Term, Variable, WhileStatement, indexOpr
 } from "./syntax.js";
 import { analyzeFormalDeclarations } from "./formal-semantic.js";
@@ -54,7 +54,7 @@ export function containsFormalBorrow(type: FormalType, declarations: FormalDecla
      * @return 現在の型またはその内部に借用が含まれていればtrue。
      */
     const visit = (current: FormalType): boolean => {
-        if (current.kind === "borrow" || current.kind === "mutBorrow") {
+        if (current.kind === "borrow" || current.kind === "mutBorrow" || current.kind === "resolution") {
             return true;
         }
         if (current.kind === "class") {
@@ -75,9 +75,9 @@ export function containsFormalBorrow(type: FormalType, declarations: FormalDecla
  */
 export class FormalBorrowBodyAnalyzer {
     /** 解析中の結果。placesだけは借用別名から元の所有元への正規化で更新する。 */
-    private result!: FormalBorrowBodyAnalysis;
+    protected result!: FormalBorrowBodyAnalysis;
     /** 正規化した格納先。 */
-    private places = new Map<Term, FormalPlace>();
+    protected places = new Map<Term, FormalPlace>();
     /** 借用番号。関数をまたいでもこの解析内で一意。 */
     private nextBorrow = 0;
     /** 範囲番号。 */
@@ -89,13 +89,14 @@ export class FormalBorrowBodyAnalyzer {
     /** 添字の評価に伴う再配置・置換から、先に得たコンテナを保護する。 */
     private readonly indexBorrows = new Map<App, FormalBorrow>();
     private readonly bindings = new Map<FormalVariable, FormalBorrow>();
-    private readonly through = new Map<Term, FormalBorrow>();
+    protected readonly through = new Map<Term, FormalBorrow>();
 
     /**
      * @brief 1-Aの型・署名と診断を引き継ぐ。
      * @param declarations 1-Aで解決した宣言・クラス・関数署名と診断。
+     * @param storeEnabled trueなら1-Dの型と解決withも本体解析へ含める。
      */
-    constructor(private readonly declarations: FormalDeclarationAnalysis) {
+    constructor(protected readonly declarations: FormalDeclarationAnalysis, private readonly storeEnabled = false) {
     }
 
     /**
@@ -103,7 +104,7 @@ export class FormalBorrowBodyAnalyzer {
      * @return 型・名前・元の所有者・借用範囲と診断を保持する本体解析結果。
      */
     analyze(): FormalBorrowBodyAnalysis {
-        const body = new FormalBodyAnalyzer(this.declarations, true).analyze();
+        const body = new FormalBodyAnalyzer(this.declarations, true, this.storeEnabled).analyze();
         this.places = new Map(body.places);
         this.result = { ...body, places: this.places, scopes: this.scopes, parameterBorrows: this.parameters,
             borrows: this.borrows, indexBorrows: this.indexBorrows,
@@ -137,7 +138,7 @@ export class FormalBorrowBodyAnalyzer {
      * @param parent この範囲を包含する借用範囲。最外の範囲では省略する。
      * @return 登録した借用範囲。
      */
-    private scope(node: App | Fn | FormalBorrowWithStatement, kind: FormalBorrowScope["kind"], parent?: FormalBorrowScope): FormalBorrowScope {
+    protected scope(node: FormalBorrowScope["node"], kind: FormalBorrowScope["kind"], parent?: FormalBorrowScope): FormalBorrowScope {
         const value = { id: this.nextScope++, kind, node, parent };
         this.scopes.set(node, value);
         return value;
@@ -148,7 +149,7 @@ export class FormalBorrowBodyAnalyzer {
      * @param term 解析・評価する元の式。
      * @return 元の所有元へ正規化した格納先。場所を持たない式では一時所有者の根。
      */
-    private place(term: Term): FormalPlace {
+    protected place(term: Term): FormalPlace {
         const temporary = this.result.temporaries.get(term)!;
         return this.places.get(term) ?? { root: temporary, path: [], type: target(temporary.type) };
     }
@@ -162,7 +163,7 @@ export class FormalBorrowBodyAnalyzer {
      * @param parent 再借用元。所有者から直接借りる場合は省略する。
      * @return 所有元・親・寿命へ結び付けて登録した借用。
      */
-    private loan(origin: AbstractSyntaxNode, kind: FormalBorrowKind, place: FormalPlace,
+    protected loan(origin: AbstractSyntaxNode, kind: FormalBorrowKind, place: FormalPlace,
         scope: FormalBorrowScope, parent?: FormalBorrow): FormalBorrow {
         const loan = { id: this.nextBorrow++, kind, place, scope, origin, parent, guard: parent?.guard };
         this.borrows.set(origin, loan);
@@ -190,7 +191,7 @@ export class FormalBorrowBodyAnalyzer {
      * @param enclosing 対象式を包含する借用範囲。モジュール直下などではundefined。
      * @param argument 借用型の仮引数やメソッドselfへ渡す式ならtrue。
      */
-    private term(term: Term, enclosing: FormalBorrowScope | undefined, argument = false): void {
+    protected term(term: Term, enclosing: FormalBorrowScope | undefined, argument = false): void {
         if (term instanceof RefVar) {
             const variable = this.result.references.get(term);
             const parent = variable === undefined ? undefined : this.bindings.get(variable);
@@ -242,10 +243,13 @@ export class FormalBorrowBodyAnalyzer {
         if (member !== undefined) {
             const receiver = member.args[0];
             this.term(receiver, scope, true);
-            const mutable = call?.kind === "function" ? call.signature.parameters[0]?.type.kind === "mutBorrow"
-                : call?.kind === "builtin" && ["list-append", "list-pop", "option-take", "option-take-some", "resize-bytes"].includes(call.operation);
-            const loan = this.argument(receiver, mutable ? "mutable" : "shared", scope);
-            this.through.set(term, loan);
+            if (!(call?.kind === "builtin" && call.operation === "store-is-some")) {
+                const mutable = call?.kind === "function" ? call.signature.parameters[0]?.type.kind === "mutBorrow"
+                    : call?.kind === "builtin" && ["list-append", "list-pop", "option-take", "option-take-some", "resize-bytes",
+                        "store-insert", "store-take", "store-remove"].includes(call.operation);
+                const loan = this.argument(receiver, mutable ? "mutable" : "shared", scope);
+                this.through.set(term, loan);
+            }
         }
         const parameters = call?.kind === "function" ? call.signature.parameters.slice(member === undefined ? 0 : 1)
             : call?.kind === "constructor" ? call.signature.methods.get("__init__")?.parameters.slice(1) ?? [] : [];
@@ -284,7 +288,7 @@ export class FormalBorrowBodyAnalyzer {
      * @param block ソース順に検査する文列。
      * @param scope 文列を包含する借用範囲。モジュール直下ではundefined。
      */
-    private block(block: BlockStatement, scope: FormalBorrowScope | undefined): void {
+    protected block(block: BlockStatement, scope: FormalBorrowScope | undefined): void {
         for (const statement of block.statements) {
             if (statement instanceof FormalBorrowWithStatement) {
                 this.term(statement.source, scope);
@@ -334,7 +338,7 @@ export class FormalBorrowBodyAnalyzer {
 }
 
 /** 所有権の解析器を拡張し、同じ状態の分岐・反復・移動位置で借用を検査する。 */
-class BorrowOwnershipChecker extends FormalOwnershipChecker {
+export class BorrowOwnershipChecker extends FormalOwnershipChecker {
     /** 所有状態と同じ同一性で持つ、分岐ごとの借用状態。 */
     private readonly loans = new WeakMap<FormalFlowState, Loans>();
     /** 所有操作と借用開始を評価順に保持する。 */
@@ -473,7 +477,7 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
      * @param node 診断・操作の元位置を示す構文ノード。
      * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
      */
-    private enterGuards(node: AbstractSyntaxNode, flow: Flow): void {
+    protected enterGuards(node: AbstractSyntaxNode, flow: Flow): void {
         for (const guard of this.borrowed.guards.values()) {
             if (guard.scope.node === node) {
                 this.state(flow).guards.add(guard);
@@ -485,8 +489,9 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
      * @brief 元位置付きで開始を記録し、未初期化・競合・寿命・権限を先に検査する。
      * @param loan 対象と寿命を検査する借用。
      * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
+     * @param record falseなら開始の実行を1-Dのstore-borrow-valueへ委ね、ここでは状態だけを検査する。
      */
-    private begin(loan: FormalBorrow, flow: Flow): void {
+    protected begin(loan: FormalBorrow, flow: Flow, record = true): void {
         const state = this.state(flow);
         if (state.active.has(loan)) {
             return;
@@ -511,12 +516,13 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
                 this.fail(loan.origin, "同じ所有元への借用が競合しています");
             }
         }
-        if (this.emitEnabled) {
+        if (this.emitEnabled && record) {
             this.recordErrorEnds(loan.origin, flow);
             this.errorCleanup.set(loan.origin, super.cleanup(loan.origin, flow));
             const ops = this.combined.get(loan.origin) ?? [];
             ops.push({ node: loan.origin, kind: loan.parent === undefined ? "borrow" : "reborrow", borrow: loan,
-                phase: loan.origin instanceof App && this.borrowed.indexBorrows.get(loan.origin) === loan ? "before-index" : undefined });
+                phase: loan.origin instanceof FormalStoreResolveStatement ? "before-handle"
+                    : loan.origin instanceof App && this.borrowed.indexBorrows.get(loan.origin) === loan ? "before-index" : undefined });
             this.combined.set(loan.origin, ops);
         }
         state.active.add(loan);
@@ -564,7 +570,7 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
      * @param access 対象・操作種別・借用経路・元位置を持つアクセス。
      * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
      */
-    private access(access: FormalBorrowAccess, flow: FormalFlowState): void {
+    protected access(access: FormalBorrowAccess, flow: FormalFlowState): void {
         const state = this.state(flow);
         const through = access.through;
         if (through !== undefined) {
@@ -718,7 +724,7 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
      * @param flow 対象経路の所有・初期化状態。対応する借用状態も同じ経路として扱う。
      * @param phase 添字評価後または格納前という終了位置。省略時は通常の範囲終了。
      */
-    private endScope(node: AbstractSyntaxNode, scope: FormalBorrowScope, flow: Flow,
+    protected endScope(node: AbstractSyntaxNode, scope: FormalBorrowScope, flow: Flow,
         phase?: "after-index" | "before-store"): void {
         const ends = this.ends(node, flow, scope);
         if (this.emitEnabled && ends.length !== 0) {
@@ -807,7 +813,7 @@ class BorrowOwnershipChecker extends FormalOwnershipChecker {
             if (ancestor instanceof WhileStatement) {
                 break;
             }
-            if (ancestor instanceof FormalBorrowWithStatement) {
+            if (ancestor instanceof FormalBorrowWithStatement || ancestor instanceof FormalStoreResolveStatement) {
                 this.endScope(node, this.borrowed.scopes.get(ancestor)!, flow);
             }
         }

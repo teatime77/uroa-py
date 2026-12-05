@@ -17,9 +17,9 @@ import type {
 type Flow = Map<FormalVariable | FormalTemporary, FormalValueState>;
 
 /**
- * @brief CopyなOptionもVMでは独立した本体を持つため解放する。Rust生成時は不要なdropを省ける。
+ * @brief Optionを含む所有部分木の終了を操作表へ記録する。Rust生成時は不要なdropを省ける。
  * @param type 検査・分類する型。
- * @return 所有型、またはVMで独立した本体を持つOptionならtrue。
+ * @return 所有型、または内容の終了処理を明示するOptionならtrue。
  */
 function needsDrop(type: FormalType): boolean {
     return getFormalValueMode(type) === "owned" || type.kind === "option";
@@ -373,7 +373,7 @@ export class FormalOwnershipChecker {
             else if (type.kind === "class" && part.kind === "field") {
                 type = this.body.declarations.classes.get(type.declaration.name)?.fields.get(part.name)?.type ?? { kind: "error" };
             }
-            else if (type.kind === "list" && part.kind === "item") {
+            else if ((type.kind === "list" || type.kind === "store") && part.kind === "item") {
                 type = type.target;
             }
         }
@@ -510,7 +510,7 @@ export class FormalOwnershipChecker {
             return;
         }
         if (getFormalValueMode(type) === "borrowed") {
-            this.fail(term, "借用値の受渡し・保存の検査は1-Cで対応します");
+            this.fail(term, "借用・解決結果は所有値として保存・返却できません。借用引数か専用withで使用してください");
             return;
         }
         if (getFormalValueMode(output.type) === "owned") {
@@ -530,6 +530,10 @@ export class FormalOwnershipChecker {
      * @param state 対象経路の所有・初期化・Optionの状態。
      */
     private storeRoot(input: FormalPlace, output: FormalPlace, node: AbstractSyntaxNode, state: Flow): void {
+        if (state.get(input.root)?.availability !== "available") {
+            // consumeで拒否した内部借用等を、未生成の一時値から格納しない。
+            return;
+        }
         if (needsDrop(output.type)) {
             this.emit({ node, kind: "drop", input: output, ifAvailable: true }, state);
             this.checkMove(input, output, node, state);
@@ -724,15 +728,17 @@ export class FormalOwnershipChecker {
         for (const root of transferred) {
             state.set(root, { availability: "moved", option: "unknown", initializedFields: new Set() });
         }
-        // 関数呼出しで更新される可能性のあるOptionの事実を持ち越さない。
+        // 所有Optionの事実は無効にする。解決結果はストア借用中に固定され、呼出しへ保存もできない。
         for (const [root, value] of state) {
-            state.set(root, { ...value, option: "unknown", optionFields: undefined });
+            if (root.type.kind !== "resolution") {
+                state.set(root, { ...value, option: "unknown", optionFields: undefined });
+            }
         }
         state.set(output.root, this.available(output.type));
     }
 
     /**
-     * @brief Optionのis_some()/is None/notを条件の経路に反映する。
+     * @brief Option・内部解決結果のis_some()/is None/notを条件の経路に反映する。
      * @param condition 経路の条件となる式。
      * @param truth 条件が真の経路ならtrue、偽の経路ならfalse。
      * @param state 対象経路の所有・初期化・Optionの状態。
@@ -753,7 +759,7 @@ export class FormalOwnershipChecker {
         let target: Term | undefined;
         let some = truth;
         const call = this.body.calls.get(condition);
-        if (call?.kind === "builtin" && call.operation === "option-is-some" && condition.args[0] instanceof App) {
+        if (call?.kind === "builtin" && ["option-is-some", "store-is-some"].includes(call.operation) && condition.args[0] instanceof App) {
             target = condition.args[0].args[0];
         }
         if (condition.fncName === "<compare>" && condition.args.length === 2) {
@@ -762,7 +768,7 @@ export class FormalOwnershipChecker {
             some = condition.comparisonOperators[0] === "is not" ? truth : !truth;
         }
         const place = target === undefined ? undefined : this.body.places.get(target);
-        if (place !== undefined && place.type.kind === "option" && state.has(place.root)) {
+        if (place !== undefined && (place.type.kind === "option" || place.type.kind === "resolution") && state.has(place.root)) {
             this.updateFacts(place, state, some ? "some" : "none");
         }
     }

@@ -1,7 +1,7 @@
 /** formalの1-Bの名前・式・文の型を解析し、所有権検査へ渡す格納先と一時値を作る。 */
 import {
     AbstractSyntaxNode, App, BlockStatement, CallStatement, ConstNum, Fn, IfStatement, KeywordArgument,
-    FormalBorrowWithStatement, Module, RefVar, ReturnStatement, Statement, Str, Term, TypedDeclarationStatement, WhileStatement, indexOpr
+    FormalBorrowWithStatement, FormalStoreResolveStatement, Module, RefVar, ReturnStatement, Statement, Str, Term, TypedDeclarationStatement, WhileStatement, indexOpr
 } from "./syntax.js";
 import type { PythonDiagnostic } from "./semantic.js";
 import type { FormalDeclarationAnalysis, FormalFunctionSignature, FormalType } from "./formal-semantic.js";
@@ -23,7 +23,7 @@ const noneType: FormalType = { kind: "none" };
 const builtinNames = new Set([
     "move", "clone", "replace", "drop", "some", "len", "byte_length", "copy_bytes", "read_integer", "write_integer",
     "bool", "int", "int64", "uint8", "uint32", "uint64", "float", "float64", "str", "bytes", "list", "Option",
-    "Borrow", "MutBorrow", "WeakRef", "ObjectID", "True", "False", "None", "borrow", "borrow_mut"
+    "Borrow", "MutBorrow", "WeakRef", "ObjectID", "Store", "weak_ref", "True", "False", "None", "borrow", "borrow_mut"
 ]);
 
 /**
@@ -54,7 +54,7 @@ function fallsThrough(block: BlockStatement): boolean {
         if (statement instanceof ReturnStatement) {
             return false;
         }
-        if (statement instanceof FormalBorrowWithStatement && !fallsThrough(statement.block)) {
+        if ((statement instanceof FormalBorrowWithStatement || statement instanceof FormalStoreResolveStatement) && !fallsThrough(statement.block)) {
             return false;
         }
         if (statement instanceof IfStatement && !fallsThrough(statement.ifBlock)) {
@@ -71,7 +71,7 @@ function fallsThrough(block: BlockStatement): boolean {
  * 1-Aの署名から本体を検査する。list()/Option()は型付き代入等の文脈から要素型を得る。
  * some(x)、move/clone/replace/drop、コンテナのメソッドは静的な組込み操作で、別名化はしない。
  * 1-Cから呼ぶ場合だけ借用式とwithを型解決する。寿命と競合はborrow.tsで検査する。
- * 例外構文、ストアとコード生成はまだ扱わない。
+ * 1-Dから呼ぶ場合はStoreと解決結果も型解決する。例外構文とコード生成はまだ扱わない。
  */
 export class FormalBodyAnalyzer {
     /** スコープごとの変数。 */
@@ -97,8 +97,10 @@ export class FormalBodyAnalyzer {
      * @brief 元の木と前段の診断を保持する。
      * @param declarations 1-Aの宣言・署名・型注釈と、その解析の診断。
      * @param borrowEnabled trueなら1-C用の借用式と借用withを型解決する。競合・寿命の検査は後段で行う。
+     * @param storeEnabled trueなら1-DのStoreと解決withを型解決する。
      */
-    constructor(private readonly declarations: FormalDeclarationAnalysis, private readonly borrowEnabled = false) {
+    constructor(private readonly declarations: FormalDeclarationAnalysis, private readonly borrowEnabled = false,
+        private readonly storeEnabled = false) {
         this.diagnostics = [...declarations.diagnostics, ...validateFormalOwnedTypes(declarations)];
     }
 
@@ -211,7 +213,27 @@ export class FormalBodyAnalyzer {
      * @param scope 変数を解決する関数またはモジュール。
      */
     private statement(statement: Statement, scope: Fn | Module): void {
-        if (statement instanceof FormalBorrowWithStatement) {
+        if (statement instanceof FormalStoreResolveStatement) {
+            if (!this.storeEnabled) {
+                this.fail(statement, "ストアの解決withは1-Dの解析入口を使用してください");
+                return;
+            }
+            const store = targetType(this.expression(statement.store, scope));
+            const target = store.kind === "store" ? store.target : this.fail(statement.store, "解決元にはStore[T]が必要です");
+            this.compatible(this.expression(statement.handle, scope), { kind: "weakRef", target }, statement.handle);
+            const variables = this.variables.get(scope)!;
+            if (variables.has(statement.binding.name) || builtinNames.has(statement.binding.name)) {
+                this.fail(statement.binding, "解決結果の別名は既存名・組込み名と重ねられません");
+            }
+            const type: FormalType = { kind: "resolution", target };
+            const variable = { name: statement.binding.name, type, declaration: statement.binding, scope };
+            variables.set(variable.name, variable);
+            this.references.set(statement.binding, variable);
+            this.remember(statement.binding, type);
+            this.places.set(statement.binding, { root: variable, path: [], type });
+            this.block(statement.block, scope);
+        }
+        else if (statement instanceof FormalBorrowWithStatement) {
             if (!this.borrowEnabled) {
                 this.fail(statement, "借用withは1-Cの解析入口を使用してください");
                 return;
@@ -385,11 +407,11 @@ export class FormalBodyAnalyzer {
                 }
                 else if (term.fncName === "<compare>") {
                     if (term.comparisonOperators.some(operator => ["in", "not in", "is", "is not"].includes(operator))) {
-                        // OptionとNoneの同一性検査だけを特別扱いする。
+                        // Option・内部解決結果とNoneの存在確認だけを特別扱いする。
                         if (!term.comparisonOperators.every(operator => operator === "is" || operator === "is not")
                             || !term.args.some(argument => argument instanceof RefVar && argument.name === "None")
-                            || !argumentsTypes.some(type => type.kind === "option") || term.args.length !== 2) {
-                            this.fail(term, "is/is notはOptionとNoneだけに使用できます");
+                            || !argumentsTypes.some(type => type.kind === "option" || type.kind === "resolution") || term.args.length !== 2) {
+                            this.fail(term, "is/is notはOptionまたは解決結果とNoneの存在確認に使用できます");
                         }
                     }
                     else if (!numeric(first) && first.kind !== "str" && !(first.kind === "scalar" && first.name === "bool")) {
@@ -435,7 +457,7 @@ export class FormalBodyAnalyzer {
                 type = this.declarations.classes.get(baseType.declaration.name)?.fields.get(name)?.type
                     ?? this.fail(app, `フィールドが未定義です: ${name}`);
             }
-            else if (baseType.kind === "option" && name === "value") {
+            else if ((baseType.kind === "option" || baseType.kind === "resolution") && name === "value") {
                 type = baseType.target;
             }
             else {
@@ -564,9 +586,43 @@ export class FormalBodyAnalyzer {
         };
         let operation: FormalBuiltinOperation;
         let type: FormalType = errorType;
-        if (member === undefined && ["borrow", "borrow_mut"].includes(name) && this.borrowEnabled) {
+        if (member === undefined && name === "Store" && this.storeEnabled) {
+            count(0);
+            type = expected?.kind === "store" ? expected : this.fail(app, "Store()にはStore[T]の型注釈が必要です");
+            operation = "new-store";
+        }
+        else if (member !== undefined && member.type.kind === "store" && this.storeEnabled
+            && ["insert", "take", "remove"].includes(name)) {
+            count(1);
+            if (name === "insert") {
+                this.compatible(argument(0, member.type.target), member.type.target, app);
+            }
+            else {
+                this.compatible(argument(0), { kind: "weakRef", target: member.type.target }, app);
+            }
+            type = name === "insert" ? { kind: "weakRef", target: member.type.target }
+                : name === "take" ? { kind: "option", target: member.type.target } : boolType;
+            operation = name === "insert" ? "store-insert" : name === "take" ? "store-take" : "store-remove";
+        }
+        else if (member !== undefined && member.type.kind === "resolution" && name === "is_some" && this.storeEnabled) {
+            count(0);
+            type = boolType;
+            operation = "store-is-some";
+        }
+        else if (member !== undefined && member.type.kind === "store" && ["resolve", "resolve_mut"].includes(name)) {
+            return this.fail(app, "ストアの解決はwith store.resolve(handle) as candidate等の専用withで使用してください");
+        }
+        else if (member === undefined && name === "weak_ref" && this.storeEnabled) {
+            count(1);
+            type = { kind: "weakRef", target: targetType(argument(0)) };
+            operation = "store-weak-ref";
+        }
+        else if (member === undefined && ["borrow", "borrow_mut"].includes(name) && this.borrowEnabled) {
             count(1);
             const input = argument(0);
+            if (input.kind === "resolution") {
+                this.fail(app, "解決結果そのものは借用できません。存在確認後のvalueを使ってください");
+            }
             type = { kind: name === "borrow" ? "borrow" : "mutBorrow", target: targetType(input) };
             if (name === "borrow_mut" && input.kind === "borrow") {
                 this.fail(app, "BorrowをMutBorrowへ昇格できません");
