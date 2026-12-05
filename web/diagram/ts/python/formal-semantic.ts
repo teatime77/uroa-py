@@ -30,25 +30,12 @@ export type FormalType =
     }
     | {
         /**
-         * 一つの要素型または参照先型を持つ組込み型。Storeはスロット列と要素を単一所有する。
+         * 一つの要素型または参照先型を持つ組込み型。
          */
-        kind: "list" | "option" | "borrow" | "mutBorrow" | "weakRef" | "objectId" | "store";
+        kind: "list" | "option" | "weakRef" | "objectId";
         /** 解決済みの要素型または参照先型。 */
         target: FormalType;
-    }
-    | {
-        /**
-         * 解決withでだけ作る内部値。型注釈・所有コンテナ・返却には公開しない。
-         */
-        kind: "resolution";
-        /**
-         * 存在確認後に借用できる型。
-         */
-        target: FormalType;
     };
-
-/** 借用を置ける位置と、所有するコンテナ内部の格納を区別する。 */
-export type FormalTypeUse = "parameter" | "return" | "local" | "field" | "global";
 
 /** 注釈から確定した、宣言順の仮引数。 */
 export interface FormalParameterSignature {
@@ -68,7 +55,9 @@ export interface FormalFunctionSignature {
     owner: ClassDefinition | undefined;
     /** selfを含む仮引数。構築中のselfは所有クラスから型を決められる。 */
     parameters: readonly FormalParameterSignature[];
-    /** 明示した戻り値型。__init__だけは注釈省略時もNone。借用の返却は禁止。 */
+    /**
+     * 明示した戻り値型。__init__だけは注釈省略時もNone。
+     */
     returnType: FormalType;
 }
 
@@ -76,7 +65,9 @@ export interface FormalFunctionSignature {
 export interface FormalFieldSignature {
     /** クラス直下の型付きフィールド宣言。 */
     declaration: TypedDeclarationStatement;
-    /** 借用を含まないフィールド型。 */
+    /**
+     * 解決済みのフィールド型。
+     */
     type: FormalType;
 }
 
@@ -131,10 +122,14 @@ const simpleTypes = new Map<string, FormalType>([
 ]);
 
 /** 型引数を一つ持つ組込み型。WeakRefとObjectIDは別の型として保持する。 */
-const genericTypes = new Map<string, "list" | "option" | "borrow" | "mutBorrow" | "weakRef" | "objectId" | "store">([
-    ["list", "list"], ["Option", "option"], ["Borrow", "borrow"],
-    ["MutBorrow", "mutBorrow"], ["WeakRef", "weakRef"], ["ObjectID", "objectId"], ["Store", "store"]
+const genericTypes = new Map<string, "list" | "option" | "weakRef" | "objectId">([
+    ["list", "list"], ["Option", "option"], ["WeakRef", "weakRef"], ["ObjectID", "objectId"]
 ]);
+
+/**
+ * 廃止した旧仕様の型名。ユーザークラスへ読み替えて旧記法を受理しない。
+ */
+const removedTypes = new Set(["Borrow", "MutBorrow", "Store"]);
 
 /** formalでは提供しない動的なコード読込み・実行の名前。 */
 const dynamicNames = new Set(["eval", "exec", "__import__"]);
@@ -142,7 +137,7 @@ const dynamicNames = new Set(["eval", "exec", "__import__"]);
 /**
  * formalの宣言を収集し、型注釈と明示した署名を解決する。
  * クラス名を先に集めて前方参照を許し、構文木と他の解析状態は変更しない。
- * 所有権のフロー検査・ストア・effects・Rust生成は後続段階の責任。
+ * 所有状態・弱参照アクセス・共通管理テーブルへの移行とRust生成は後続段階の責任。
  */
 export class FormalDeclarationResolver {
     /** 型名から元のクラスへの対応。署名解決より先に収集する。 */
@@ -215,7 +210,7 @@ export class FormalDeclarationResolver {
      * @return 組込み名の隠蔽・他の宣言との重複がなく、登録できればtrue。
      */
     private declareName(name: string, node: AbstractSyntaxNode, names: Map<string, AbstractSyntaxNode>): boolean {
-        if (simpleTypes.has(name) || genericTypes.has(name) || dynamicNames.has(name)) {
+        if (simpleTypes.has(name) || genericTypes.has(name) || dynamicNames.has(name) || removedTypes.has(name)) {
             this.fail(node, `組込みの型・禁止機能の名前は宣言に使えません: ${name}`);
             return false;
         }
@@ -241,29 +236,27 @@ export class FormalDeclarationResolver {
     }
 
     /**
-     * @brief 型名・型引数・借用の使用位置を解決する。値の式やVMの領域には変換しない。
-     * 所有コンテナや長寿命参照の型引数へ借用を埋め込むことも禁止する。
+     * @brief 型名・型引数を解決し、廃止した旧仕様の型を拒否する。
      * @param annotation 元位置付きの注釈ノード。
-     * @param use 借用が許される引数・局所変数か、保持・返却先かの区別。
      *
      * @return 解決した型。不正な注釈ではerror型。
      */
-    private resolveType(annotation: TypeExpression, use: FormalTypeUse): FormalType {
+    private resolveType(annotation: TypeExpression): FormalType {
         const cached = this.types.get(annotation);
         if (cached !== undefined) {
             return cached;
         }
-        const argumentsTypes = annotation.typeArguments.map(argument => this.resolveType(argument, "field"));
+        const argumentsTypes = annotation.typeArguments.map(argument => this.resolveType(argument));
         const simple = simpleTypes.get(annotation.name);
         const generic = genericTypes.get(annotation.name);
         const owner = this.classDeclarations.get(annotation.name);
         let type: FormalType;
-        if (generic !== undefined) {
+        if (removedTypes.has(annotation.name)) {
+            type = this.fail(annotation, `旧仕様の型は使用できません: ${annotation.name}`);
+        }
+        else if (generic !== undefined) {
             if (argumentsTypes.length !== 1) {
                 type = this.fail(annotation, `${annotation.name}の型引数は一つ必要です`);
-            }
-            else if ((generic === "borrow" || generic === "mutBorrow") && use !== "parameter" && use !== "local") {
-                type = this.fail(annotation, "Borrow・MutBorrowは引数または局所変数だけに使えます。格納・返却はできません");
             }
             else {
                 type = { kind: generic, target: argumentsTypes[0] };
@@ -287,7 +280,8 @@ export class FormalDeclarationResolver {
 
     /**
      * @brief 明示した引数と戻り値を解決し、同じ関数内の型付き局所宣言も集める。
-     * __init__の先頭selfは構築中の所有クラス型、通常メソッドのselfは同じクラスの借用型とする。
+     * __init__のselfは構築先の所有クラス型、通常メソッドのselfは同じクラスのWeakRefとする。
+     * WeakRef経由の本体アクセスの実装は別段階であり、この署名解決は実行許可を意味しない。
      * __init__の戻り値だけは省略時None。その他の引数・戻り値の省略は診断する。
      * @param fn 署名を解決する関数またはメソッド。
      * @param owner メソッドを所有するクラス。通常の関数では省略する。
@@ -301,7 +295,7 @@ export class FormalDeclarationResolver {
             const self = owner !== undefined && index === 0;
             let type: FormalType;
             if (parameter.annotation !== undefined) {
-                type = this.resolveType(parameter.annotation, "parameter");
+                type = this.resolveType(parameter.annotation);
             }
             else if (owner !== undefined && self && constructor) {
                 type = { kind: "class", declaration: owner };
@@ -313,11 +307,11 @@ export class FormalDeclarationResolver {
                 if (parameter.name !== "self") {
                     this.fail(parameter, "メソッドの先頭引数はselfにしてください");
                 }
-                const target = type.kind === "borrow" || type.kind === "mutBorrow" ? type.target : type;
+                const target = type.kind === "weakRef" ? type.target : type;
                 if (type.kind !== "error" && (target.kind !== "class" || target.declaration !== owner
-                    || (constructor ? type.kind !== "class" : type.kind !== "borrow" && type.kind !== "mutBorrow"))) {
+                    || (constructor ? type.kind !== "class" : type.kind !== "weakRef"))) {
                     this.fail(parameter, constructor ? "構築中のselfは所有クラスの型にしてください"
-                        : "selfには所有クラスのBorrowまたはMutBorrowを指定してください");
+                        : "selfには所有クラスのWeakRefを指定してください");
                 }
             }
             return { declaration: parameter, type };
@@ -327,7 +321,7 @@ export class FormalDeclarationResolver {
         }
         let returnType: FormalType;
         if (fn.returnAnnotation !== undefined) {
-            returnType = this.resolveType(fn.returnAnnotation, "return");
+            returnType = this.resolveType(fn.returnAnnotation);
         }
         else if (constructor) {
             returnType = { kind: "none" };
@@ -343,7 +337,7 @@ export class FormalDeclarationResolver {
         for (const node of nodes) {
             if (node instanceof TypedDeclarationStatement && node.ancestors().find(ancestor => ancestor instanceof Fn) === fn) {
                 this.declareName(node.name, node, names);
-                this.declarations.set(node, this.resolveType(node.annotation, "local"));
+                this.declarations.set(node, this.resolveType(node.annotation));
             }
         }
         return { declaration: fn, kind: owner === undefined ? "function" : constructor ? "constructor" : "method",
@@ -361,7 +355,7 @@ export class FormalDeclarationResolver {
         const names = new Map<string, AbstractSyntaxNode>();
         for (const statement of declaration.block.statements) {
             if (statement instanceof TypedDeclarationStatement) {
-                const type = this.resolveType(statement.annotation, "field");
+                const type = this.resolveType(statement.annotation);
                 this.declarations.set(statement, type);
                 if (this.declareName(statement.name, statement, names)) {
                     fields.set(statement.name, { declaration: statement, type });
@@ -412,7 +406,7 @@ export class FormalDeclarationResolver {
             if (!local) {
                 this.declareName(node.name, node, this.moduleNames);
             }
-            this.declarations.set(node, this.resolveType(node.annotation, local ? "local" : "global"));
+            this.declarations.set(node, this.resolveType(node.annotation));
         }
         if (node instanceof ForStatement) {
             this.fail(node, "formalのfor実行は1-Eで対応します。現在は未対応です");

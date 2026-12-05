@@ -27,8 +27,10 @@ export interface FormalIntegerRange {
     maximum: bigint;
 }
 
-/** 所有値の暗黙コピーを許さず、借用と診断回復用の型も区別する。 */
-export type FormalValueMode = "copy" | "owned" | "borrowed" | "invalid";
+/**
+ * 所有値の暗黙コピーを許さず、コピー可能な値と診断回復用の型を区別する。
+ */
+export type FormalValueMode = "copy" | "owned" | "invalid";
 
 /**
  * 元宣言を同一性として持つ変数。Rust側の格納先は後の生成段階で決定する。
@@ -71,10 +73,12 @@ export type FormalPlacePart =
 
 /**
  * 変数または一時値を根とする、所有値の格納先。フィールド・要素への別名経路を追うために使う。
- * 一般的な部分ムーブは許さず、所有フィールド・要素からの取出しはreplace/pop/takeで表す。
+ * 既存の所有フィールド・要素を別所有者へ移さず、置換の古い値は内部で破棄する。
  */
 export interface FormalPlace {
-    /** 所有する根、または借用引数等のアクセス元。借用の競合検査は1-Cで追加する。 */
+    /**
+     * 格納先を所有する変数または構築中の一時値。
+     */
     root: FormalVariable | FormalTemporary;
     /** 根から格納先までの順序付きの経路。根自身なら空配列。 */
     path: readonly FormalPlacePart[];
@@ -83,19 +87,17 @@ export interface FormalPlace {
 }
 
 /**
- * コンパイラが直接認識する1-B〜1-Dの組込み操作。ユーザー関数として別名化・再定義しない。
+ * コンパイラが直接認識する値・コンテナの組込み操作。別名化・再定義しない。
  * 引数の型、更新対象、所有権の移転先と成功・失敗時の状態を本体解析で確定する。
- * 借用・ストア操作も静的に解決する。実OS APIはここへ含めない。
+ * 新仕様の弱参照アクセスと実OS APIへの接続はまだ含めない。
  */
 export type FormalBuiltinOperation =
-    | "borrow" | "borrow-mut"
-    | "new-store" | "store-insert" | "store-take" | "store-remove" | "store-weak-ref" | "store-is-some"
-    | "move" | "clone" | "replace" | "drop"
+    | "drop"
     | "convert-number" | "len" | "byte-length"
     | "new-bytes" | "new-list" | "new-option" | "new-string"
     | "concat-string" | "compare-string" | "encode-utf8" | "decode-utf8"
     | "get-item" | "set-item" | "copy-bytes" | "resize-bytes"
-    | "list-append" | "list-pop" | "option-is-some" | "option-take" | "option-take-some"
+    | "list-append" | "option-is-some"
     | "read-integer" | "write-integer";
 
 /** 本体の呼出し先。引数の評価順はソース順とし、評価済みの一時値も所有者として追跡する。 */
@@ -158,8 +160,7 @@ export interface FormalValueState {
     /** 構築中のselfの初期化済みフィールド。合流では全経路の共通部分だけを残す。 */
     initializedFields: ReadonlySet<string>;
     /**
-     * Optionまたは内部解決結果の存在確認。所有Optionは更新・移動でunknownへ戻す。
-     * 内部解決結果は専用withの借用中だけ固定され、通常の保存可能なOptionとは区別する。
+     * Optionの存在確認。更新・内部移送でunknownへ戻す。
      */
     option: "some" | "none" | "unknown";
     /** 固定フィールド経路ごとのOption検査結果。添字の同一性は証明せず、更新・呼出しで無効化する。 */
@@ -168,7 +169,7 @@ export interface FormalValueState {
 
 /**
  * 宣言の同一性をキーとする制御フロー状態。一時値も根に含め、評価途中の所有者を失わない。
- * 借用の有効範囲と競合はこの状態だけで証明したことにせず、1-Cで追加する。
+ * 新仕様の固定所有者と共通管理テーブルへの接続は、後続の改修で追加する。
  */
 export type FormalFlowState = ReadonlyMap<FormalVariable | FormalTemporary, FormalValueState>;
 
@@ -188,8 +189,10 @@ export type FormalMemoryOperation = {
         length?: FormalTemporary;
     }
     | {
-        /** コピー可能な値のコピー、所有権移動、所有部分の明示複製。 */
-        kind: "copy" | "move" | "clone";
+        /**
+         * 値コピー、または生成した一時所有値の限定した内部移送。Pythonの明示moveではない。
+         */
+        kind: "copy" | "transfer";
         /** 入力。 */
         input: FormalPlace;
         /** 空の根の所有スロット。 */
@@ -221,19 +224,11 @@ export type FormalMemoryOperation = {
         /** 取り出した古い値の所有先。 */
         previous: FormalPlace;
     }
-    | {
-        /** Optionの内容を移し、元をNoneにする。 */
-        kind: "take";
-        /** Optionの格納先。 */
-        input: FormalPlace;
-        /** 元のOptionを受け取る空の所有先。 */
-        output: FormalPlace;
-    }
 );
 
 /**
  * ASTの制御構造と一組で使い、Rust生成へ所有権と終了順序を渡す操作表。
- * allocate/clone/置換等は失敗前に入力の所有権を消さず、途中の一時値もcleanupで破棄する。
+ * 確保・置換等は失敗前に入力の所有権を消さず、途中の一時値もcleanupで破棄する。
  */
 export interface FormalMemoryPlan {
     /** ソース順に評価する操作。命令の入出力は所有する根を必ず持つ。 */
@@ -245,7 +240,7 @@ export interface FormalMemoryPlan {
 }
 
 /**
- * 1-Bの型・所有権・初期化検査の結果。1-Cの借用検査、1-Dのストア、Rust生成はこの段階に含めない。
+ * 型・所有状態・初期化検査の結果。新仕様の弱参照・固定所有者・Rust生成への移行は未完了。
  * diagnosticsが空でも現在のgenerateBytecodeへ渡せず、formalの実行許可にはしない。
  */
 export interface FormalOwnershipAnalysis {
@@ -266,9 +261,9 @@ export interface FormalOwnershipAnalysis {
 }
 
 /**
- * @brief 所有する値とコピー可能な値を区別する。借用を所有コンテナへ隠してもownedにはしない。
+ * @brief 所有する値とコピー可能な値を区別する。
  * @param type 検査・分類する型。
- * @return copy・owned・borrowed・invalidの区分。Optionは内容に従い、内部解決結果はborrowed。
+ * @return copy・owned・invalidの区分。Optionは内容の区分に従う。
  */
 export function getFormalValueMode(type: FormalType): FormalValueMode {
     switch (type.kind) {
@@ -277,10 +272,6 @@ export function getFormalValueMode(type: FormalType): FormalValueMode {
         case "weakRef":
         case "objectId":
             return "copy";
-        case "borrow":
-        case "mutBorrow":
-        case "resolution":
-            return "borrowed";
         case "error":
             return "invalid";
         case "option":
@@ -344,73 +335,4 @@ export function parseFormalIntegerLiteral(text: string, type: FormalIntegerType,
         throw new RangeError(`${type.name}の整数範囲を超えています: ${negative ? "-" : ""}${text}`);
     }
     return value;
-}
-
-/**
- * @brief 型の再帰は宣言の同一性で打ち切り、Store・借用・内部結果を含む所有値は複製しない。
- * @param type 検査・分類する型。
- * @param declarations 1-Aで解決した宣言・クラス・関数署名と診断。
- * @return 所有する部分にStore・借用・内部結果・errorを含まず、所有フィールドも複製できればtrue。
- */
-export function canCloneFormalType(type: FormalType, declarations: FormalDeclarationAnalysis): boolean {
-    const visited = new Set<object>();
-    /**
-     * @brief 型の再帰を打ち切りながら、現在の型の所有部分を複製できるかを調べる。
-     * @param current 再帰的に検査する現在の型。
-     * @return 現在の型と所有フィールドを複製できればtrue。
-     */
-    const check = (current: FormalType): boolean => {
-        if (current.kind === "borrow" || current.kind === "mutBorrow" || current.kind === "error"
-            || current.kind === "store" || current.kind === "resolution") {
-            return false;
-        }
-        if (current.kind === "class") {
-            if (visited.has(current.declaration)) {
-                return true;
-            }
-            visited.add(current.declaration);
-            const signature = declarations.classes.get(current.declaration.name);
-            return signature !== undefined && [...signature.fields.values()].every(field => check(field.type));
-        }
-        // WeakRef・ObjectIDは対象をたどらず識別子だけをコピーする。
-        return current.kind === "list" || current.kind === "option" ? check(current.target) : true;
-    };
-    return check(type);
-}
-
-/**
- * @brief 直接のフィールドとOptionを通る無限サイズの型を拒否する。list・識別子は間接格納として止める。
- * @param declarations 1-Aで解決した宣言・クラス・関数署名と診断。
- * @return 固定フィールドの所有型が無限サイズになる再帰を検出した診断一覧。
- */
-export function validateFormalOwnedTypes(declarations: FormalDeclarationAnalysis): readonly PythonDiagnostic[] {
-    const diagnostics: PythonDiagnostic[] = [];
-    const complete = new Set<object>();
-    const active = new Set<object>();
-    /**
-     * @brief 固定フィールドとOptionをたどり、無限サイズになる所有型の再帰を診断する。
-     * @param type 検査・分類する型。
-     */
-    const visit = (type: FormalType): void => {
-        if (type.kind === "option") {
-            visit(type.target);
-        }
-        else if (type.kind === "class" && !complete.has(type.declaration)) {
-            if (active.has(type.declaration)) {
-                diagnostics.push({ node: type.declaration, charPos: type.declaration.charPos,
-                    message: `固定フィールドの所有型が再帰して無限サイズになります: ${type.declaration.name}` });
-                return;
-            }
-            active.add(type.declaration);
-            for (const field of declarations.classes.get(type.declaration.name)?.fields.values() ?? []) {
-                visit(field.type);
-            }
-            active.delete(type.declaration);
-            complete.add(type.declaration);
-        }
-    };
-    for (const signature of declarations.classes.values()) {
-        visit({ kind: "class", declaration: signature.declaration });
-    }
-    return diagnostics;
 }

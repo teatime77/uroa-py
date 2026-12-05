@@ -11,7 +11,7 @@
 import { Token, TokenSubType, TokenType, lexicalAnalysis } from "./lex.js";
 import {
     AbstractSyntaxNode, App, BlockStatement, CallStatement, ClassDefinition, ConstNum, Fn, KeywordArgument,
-    FormalBorrowWithStatement, FormalStoreResolveStatement, ForStatement, GlobalStatement, IfStatement, Module, RefVar, ReturnStatement, Statement,
+    ForStatement, GlobalStatement, IfStatement, Module, RefVar, ReturnStatement, Statement,
     Str, Term, TypeExpression, TypedDeclarationStatement, Variable, WhileStatement, indexOpr, isAssignmentToken
 } from "./syntax.js";
 import type { PythonLanguageProfile } from "./syntax.js";
@@ -240,7 +240,7 @@ export class Parser {
             return this.parseFor();
         }
         if (this.isToken("with")) {
-            return this.readBorrowWith();
+            this.fail("with文は現在未対応です");
         }
         if (this.isToken("def") || this.isToken("async")) {
             return this.readFn();
@@ -294,35 +294,6 @@ export class Parser {
             return this.readTypedDeclaration();
         }
         return this.at(new CallStatement(this.parseAssignment()), position);
-    }
-
-    /**
-     * @brief formalの借用withまたはストア解決withを読む。
-     * @return 対象・別名・本体を保持する専用AST。実行許可を意味しない。
-     */
-    private readBorrowWith(): FormalBorrowWithStatement | FormalStoreResolveStatement {
-        const position = this.token.charPos;
-        if (this.profile !== "formal") {
-            this.fail("借用withはformalプロファイル専用です");
-        }
-        this.nextToken("with");
-        const expression = this.LogicalExpression();
-        this.nextToken("as");
-        const binding = this.at(new RefVar(this.readName()), this.tokens[this.tokenPos - 1].charPos);
-        const block = this.parseBlock();
-        if (expression instanceof App && ["borrow", "borrow_mut"].includes(expression.fncName) && expression.args.length === 1) {
-            return this.at(new FormalBorrowWithStatement(expression.fncName === "borrow" ? "shared" : "mutable",
-                expression.args[0], binding, block), position);
-        }
-        if (expression instanceof App && expression.fncName === "()" && expression.args.length === 2) {
-            const member = expression.args[0];
-            const name = member instanceof App && member.fncName === "." && member.args[1] instanceof RefVar ? member.args[1].name : "";
-            if (member instanceof App && ["resolve", "resolve_mut"].includes(name) && !(expression.args[1] instanceof KeywordArgument)) {
-                return this.at(new FormalStoreResolveStatement(name === "resolve" ? "shared" : "mutable",
-                    member.args[0], expression.args[1], binding, block), position);
-            }
-        }
-        return this.fail("withにはborrow(x)、borrow_mut(x)、store.resolve(h)、store.resolve_mut(h)を指定してください");
     }
 
     /**

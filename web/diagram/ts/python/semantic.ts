@@ -26,7 +26,7 @@ import type { ModuleCallBinding, ModuleDefinition } from "./module-api";
 
 export { FormalDeclarationResolver, resolveFormalDeclarations, analyzeFormalDeclarations } from "./formal-semantic.js";
 export type {
-    FormalType, FormalTypeUse, FormalParameterSignature, FormalFunctionSignature,
+    FormalType, FormalParameterSignature, FormalFunctionSignature,
     FormalFieldSignature, FormalClassSignature, FormalDeclarationAnalysis
 } from "./formal-semantic.js";
 
