@@ -293,13 +293,17 @@ class BytecodeGenerator {
      * 構文木と意味解析結果は書き換えない。
      *
       * @param analysis 診断のない意味解析結果。構文木もこの結果から取得する。
-      * @throws SyntaxError 意味診断があるか、数値カーネルを含む場合。
+      * @throws SyntaxError serverの木、意味診断があるか、数値カーネルを含む場合。
      */
     constructor(/** 同じ構文木に対応する、診断のない意味解析結果。 */ private readonly analysis: PythonAnalysis,
         /** 専用生成入口が渡す、同じ解析結果の登録情報。 */ private readonly kernelManifest?: Pick<NumericKernelManifest, "kernelSetHash" | "kernels">,
         /** RPC専用生成だけに許す。単独実行の入口では必ずfalse。 */ remoteDraft = false) {
         this.module = analysis.module;
         const module = this.module;
+        // 宣言解析だけのserverソースを、所有権検査のない通常VMへ流さない。
+        if (module.profile !== "standard") {
+            throw new SyntaxError("serverのコード生成は未対応です。現在は1-Aの宣言解析だけを利用できます");
+        }
         // 意味解析は診断を蓄積して正常に戻るため、部分的な解析結果を命令へ変換する前に拒否する。
         // generateAssembly/generateBytecodeの両入口とBLE送信元に共通の境界。契約はsemantic.tsを参照。
         if (analysis.diagnostics.length !== 0) {

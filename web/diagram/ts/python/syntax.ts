@@ -8,6 +8,9 @@
  */
 export const indexOpr = "t[i]";
 
+/** 構文と制約を選ぶ言語プロファイル。機器やCPU等の実行先とは区別する。 */
+export type PythonLanguageProfile = "standard" | "server";
+
 /**
  * 単純代入または複合代入の記号であるかを調べる。
  *
@@ -122,6 +125,36 @@ export abstract class AbstractSyntaxNode {
      */
     ancestorBlocks(): BlockStatement[] {
         return this.ancestors().filter(node => node instanceof BlockStatement);
+    }
+}
+
+/**
+ * 型名と型引数を保持する、値の式とは独立した型注釈AST。
+ * parser.tsが元位置と親参照を設定し、意味解析が型名・引数の個数・使用位置を検査する。
+ * standardの単純名も同じ表現を使う。serverではBorrow[Order]等の入れ子を保持する。
+ */
+export class TypeExpression extends AbstractSyntaxNode {
+    /**
+     * 型名と型引数を保持する。型名はここでは解決しない。
+     * @param name 元ソースに書かれた型名。Noneも名前として扱う。
+     * @param typeArguments 宣言順の型引数。単純名では空配列。
+     */
+    constructor(public name: string, public typeArguments: TypeExpression[] = []) {
+        super();
+    }
+
+    /** 型引数を親参照の設定と木の走査へ含める。 */
+    get children(): AbstractSyntaxNode[] {
+        return this.typeArguments;
+    }
+
+    /** 単純名またはName[T1, T2]を生成し、値の添字式へは変換しない。 */
+    toString(): string {
+        if (this._str === undefined) {
+            const argumentsText = this.typeArguments.map(argument => argument.toString()).join(", ");
+            this._str = this.typeArguments.length === 0 ? this.name : `${this.name}[${argumentsText}]`;
+        }
+        return this._str;
     }
 }
 
@@ -442,6 +475,37 @@ export class Statement extends AbstractSyntaxNode {
     }
 }
 
+/**
+ * serverのname: Typeまたはname: Type = value。局所変数・大域変数・フィールドの宣言を表す。
+ * 配置と型の制約はserver-semantic.ts、初期化のフロー検査は後続段階が担当する。
+ * 自己属性への通常の代入は既存のCallStatementを使い、このノードでは名前だけを宣言する。
+ */
+export class TypedDeclarationStatement extends Statement {
+    /**
+     * 名前・注釈・任意の初期値を保持する。初期値を省略しても初期化済みにはしない。
+     * @param name 宣言する変数またはフィールドの名前。
+     * @param annotation 宣言に書かれた型注釈。
+     * @param value 初期値の式。省略時は未初期化。
+     */
+    constructor(public name: string, public annotation: TypeExpression, public value?: Term) {
+        super();
+    }
+
+    /** 型注釈と任意の初期値を、元の順に返す。 */
+    get children(): AbstractSyntaxNode[] {
+        return this.value === undefined ? [this.annotation] : [this.annotation, this.value];
+    }
+
+    /** 型引数と初期値の有無を保って宣言を再生成する。 */
+    toString(): string {
+        if (this._str === undefined) {
+            const value = this.value === undefined ? "" : ` = ${this.value}`;
+            this._str = `${this.name}: ${this.annotation}${value}`;
+        }
+        return this._str;
+    }
+}
+
 /** Pythonの式文・代入文。appは呼出し以外の式も保持できる。 */
 export class CallStatement extends Statement {
     /**
@@ -643,10 +707,10 @@ export class WhileStatement extends Statement {
     }
 }
 
-/** 関数の仮引数とforの束縛先。限定した型注釈は評価せず、名前と位置を保持する。 */
+/** 関数の仮引数とforの束縛先。型注釈は評価せず、名前と位置を保持する。 */
 export class Variable extends AbstractSyntaxNode {
-    /** 仮引数にだけ付けられる単純な型名。実行時の名前参照ではない。 */
-    annotation?: RefVar;
+    /** 仮引数の型注釈。単純名と型引数を同じASTで扱い、実行時の名前参照にはしない。 */
+    annotation?: TypeExpression;
 
     /** 型注釈にも元位置と親参照を設定する。 */
     get children(): AbstractSyntaxNode[] {
@@ -706,8 +770,8 @@ export class Fn extends Statement {
     asynchronous = false;
     /** 単純名のデコレーター。実行せず、kernel.tsが許可範囲を検査する。 */
     decorators: RefVar[] = [];
-    /** 戻り値の単純な型注釈。意味解析が検証する。 */
-    returnAnnotation?: RefVar;
+    /** 戻り値の型注釈。意味解析が型引数と使用位置も検証する。 */
+    returnAnnotation?: TypeExpression;
 
     /**
      * この型の状態と依存先を初期化する。
@@ -827,4 +891,13 @@ export class Domain extends AbstractSyntaxNode {
 export class Module extends Domain {
     /** charPosに対応する元のPythonソース。parsePythonで設定する。 */
     source: string | undefined;
+
+    /**
+     * 文列と解析プロファイルを保持する。既存の構築方法ではstandardを使う。
+     * @param block モジュール直下の文列。
+     * @param profile 構文を読み取った言語プロファイル。実行先や実行可能性の保証ではない。
+     */
+    constructor(block: BlockStatement, public readonly profile: PythonLanguageProfile = "standard") {
+        super(block);
+    }
 }

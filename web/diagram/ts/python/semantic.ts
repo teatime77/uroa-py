@@ -7,6 +7,7 @@
  * @kernelの数値型・純粋性はkernel.tsへ委譲し、launchだけを通常の式型へ接続する。
  * kernelAnalysis/kernelLaunchesをkernel-ir.ts/kernel-c.tsがC生成に利用し、browser-runtime.tsがブラウザの専用実行経路へ渡す。
  * 組込みモジュールの定義検証・引数番号対応はmodule-api.tsへ委譲する。
+ * serverプロファイルの宣言解析はserver-semantic.tsから公開し、通常VMの解析には渡さない。
  * ユーザークラス・record・数値／object ndarrayはGC本体を参照し、共有・循環を許す。
  * 新形式のBLE転送・受信形式検証はble-wifi側、参照共有と呼出しの実行はESP32の
  * bytecode_vm.cppが担当する。生成スタブはdevice_api.generated.cppからdevice_native.cppを呼ぶ。
@@ -14,7 +15,7 @@
 import {
     AbstractSyntaxNode, App, BlockStatement, CallStatement, ClassDefinition, ConstNum, Fn,
     GlobalStatement, IfStatement, KeywordArgument, Module, RefVar, ReturnStatement, Statement, Str, Term,
-    WhileStatement, isAssignmentToken
+    TypeExpression, WhileStatement, isAssignmentToken
 } from "./syntax.js";
 import { collectScopeGlobals } from "./global-scope";
 import { analyzePythonKernels, isKernelFunction } from "./kernel";
@@ -22,6 +23,12 @@ import type { PythonKernelAnalysis, PythonKernelLaunch, PythonKernelFunction } f
 import { bindModuleArguments, readModuleDefinitions } from "./module-api";
 import { fetchAsset } from "@shared/assets";
 import type { ModuleCallBinding, ModuleDefinition } from "./module-api";
+
+export { ServerDeclarationResolver, resolveServerDeclarations, analyzeServerDeclarations } from "./server-semantic.js";
+export type {
+    ServerType, ServerTypeUse, ServerParameterSignature, ServerFunctionSignature,
+    ServerFieldSignature, ServerClassSignature, ServerDeclarationAnalysis
+} from "./server-semantic.js";
 
 /**
  * 意味解析で扱う数値・文字列・None・ユーザー／APIオブジェクトの型。
@@ -1555,7 +1562,10 @@ class PythonResolver {
     }
 
     /** スカラー注釈を固定型へ変換する。RPC解析ではstrも許す。配列モードはkernel.tsだけで扱う。 */
-    private annotationType(annotation: RefVar): PythonType {
+    private annotationType(annotation: TypeExpression): PythonType {
+        if (annotation.typeArguments.length !== 0) {
+            return this.fail(annotation, "通常VMの型注釈は型引数のない単純名にしてください");
+        }
         if (annotation.name === "int") {
             return intType;
         }
@@ -2281,8 +2291,12 @@ class PythonResolver {
  * @param api readDeviceApiまたはloadDeviceApiで検証済みのAPI定義。
  * @param options 実行先とRPC公開定義。ブラウザでは機器クラス・機器関数を名前解決に登録しない。
  * @returns 名前の束縛・型・呼出し先・公開フィールドと意味診断。
+ * @throws {Error} serverの木の場合。1-Aの宣言解析はresolveServerDeclarationsを使用する。
  */
 export function resolvePython(module: Module, api: DeviceApi, options: PythonAnalysisOptions = {}): PythonAnalysis {
+    if (module.profile !== "standard") {
+        throw new Error("serverの構文木はresolveServerDeclarationsで解析してください。実行用解析は未対応です");
+    }
     // ブラウザーとCPUはprintだけを接続する。NumPyは独立した組込みモジュールとして共用する。
     const available = options.target === "browser" || options.target === "cpu" ? { ...api, classes: [],
         functions: api.functions.filter(fn => fn.name === "print") } : api;
@@ -2296,9 +2310,12 @@ export function resolvePython(module: Module, api: DeviceApi, options: PythonAna
  * @param signal API読込みと意味解析直前の取消確認に使うシグナル。
  * @param options 実行先とRPC公開定義。省略時は従来のESP32単独解析。
  * @returns 意味解析結果。ソースの意味エラーではrejectせずdiagnosticsへ蓄積する。
- * @throws API読込み・JSONやAPIの形式不正・取消の例外を呼出し元へ伝播する。
+ * @throws serverの木、API読込み・JSONやAPIの形式不正・取消の例外を呼出し元へ伝播する。
  */
 export async function analyzePython(module: Module, signal?: AbortSignal, options: PythonAnalysisOptions = {}): Promise<PythonAnalysis> {
+    if (module.profile !== "standard") {
+        throw new Error("serverの構文木はresolveServerDeclarationsで解析してください。実行用解析は未対応です");
+    }
     const api = await loadDeviceApi(signal);
     signal?.throwIfAborted();
     return resolvePython(module, api, options);

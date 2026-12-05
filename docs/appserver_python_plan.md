@@ -323,6 +323,8 @@ Rustの構文へ置換する前に、次の観測可能な動作を固定する�
 | 1-E | for／range、限定したtry／except／raise・assert、組込みwithの脱出処理を追加する。 | ループ・分岐・早期return・エラーを含む全経路で借用終了・drop・ハンドル失効を規定し、VMで実行できる。 |
 | 1-F | 静的モジュール分割、ObjectIDとサーバーAPIの型・所有・エラー・effectsの宣言を整備する。 | 複数ファイルの小さい処理例を解決・実行でき、WeakRefとObjectIDを混同しない。実OS資源やDBへの未接続APIを実行可能と表示しない。 |
 
+1-Aのコードは[公開入口](../web/diagram/ts/python/server-language.ts)、[構文木](../web/diagram/ts/python/syntax.ts)、[構文解析](../web/diagram/ts/python/parser.ts)、[宣言解析](../web/diagram/ts/python/server-semantic.ts)へ反映した。宣言専用のserver-language.d.tsは実装へ置き換えた。出力を生成しないTypeScript型チェックは成功した。ビルド・実行確認は未実施であり、1-B以降の本体の型・所有権検査と実行機能は未実装である。
+
 1-Bからメモリ操作の中間表現と成功・失敗の契約を導入し、1-C〜1-Eで借用・弱参照・全脱出経路への対応を揃える。検査未完成の中間成果物はサーバー用の正式実行入口として公開しない。
 
 通常VMの既存GCは維持する。サーバー用の比較実行では、所有スコープの終了時に論理的なdropとWeakRefの失効を行う。根を外してGCを待つだけでは、削除直後のWeakRefを解決できる誤りを防げない。既存ヒープを内部格納に利用する場合も、生存判定と資源解放をGCの回収時刻へ依存させない。
@@ -353,7 +355,7 @@ DBスキーマやRPC公開指定の記法は、この段階の別計画で決め
 
 ## 8. 変更箇所
 
-以下の新規ファイル名は配置案であり、まだ存在しない。
+「新規案」のファイル名は配置案であり、まだ存在しない。それ以外は既存のソースである。
 
 | 既存ファイル／新規案 | 修正内容 |
 |---|---|
@@ -361,6 +363,7 @@ DBスキーマやRPC公開指定の記法は、この段階の別計画で決め
 | [syntax.ts](../web/diagram/ts/python/syntax.ts) | 型注釈、型付き宣言、with、例外処理等のノードとソース再生成。 |
 | [parser.ts](../web/diagram/ts/python/parser.ts) | `readAnnotation()`、`readFn()`、`readClass()`、`readSimpleStatement()`等を拡張。 |
 | [semantic.ts](../web/diagram/ts/python/semantic.ts) | 型・関数署名・クラス解決、サーバー用APIの選択。`annotationType()`、`assignment()`、`call()`、`statement()`、`resolvePython()`等が接点。 |
+| [server-language.ts](../web/diagram/ts/python/server-language.ts)、[server-semantic.ts](../web/diagram/ts/python/server-semantic.ts) | 1-Aの公開入口と宣言・署名解析。構文・型注釈だけを解析し、コード生成可能な結果とは区別する。 |
 | `web/diagram/ts/python/ownership.ts`（新規案） | 型解決後の所有・借用・初期化・移動・drop・逸脱の検査。ソース位置と呼出し署名を使い、M1〜M5・M9を中心に検査する。VMのスロット配置へ依存しない。 |
 | `web/diagram/ts/python/memory-ir.ts`（新規案） | 少数のメモリ操作、借用範囲、所有先、ガード、成功・失敗時の契約とeffectsを保持する型付き中間表現。 |
 | [bytecode.ts](../web/diagram/ts/python/bytecode.ts) | VMで実行する追加型・演算・制御構文と、move／clone／drop・借用終了・弱参照操作を生成。通常の`generateBytecode()`等の意味を保つ。 |

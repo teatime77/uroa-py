@@ -6,14 +6,21 @@
  * syntax.tsのApp・Str・Termで保持する。bytecode.tsは意味解析結果を必須とする
  * アセンブリ・バイナリ生成まで対応する。ESP32のbytecode_vm.cppが新形式を実行し、
  * 機器APIはdevice_api.generated.cppの生成スタブを通して呼び出す。
- * 関数の単純な型注釈と@kernelはsyntax.tsに位置付きで保持し、kernel.tsが数値計算の制約を検査する。
+ * 関数の型注釈と@kernelはsyntax.tsに位置付きで保持し、kernel.tsが数値計算の制約を検査する。
  */
 import { Token, TokenSubType, TokenType, lexicalAnalysis } from "./lex.js";
 import {
     AbstractSyntaxNode, App, BlockStatement, CallStatement, ClassDefinition, ConstNum, Fn, KeywordArgument,
     ForStatement, GlobalStatement, IfStatement, Module, RefVar, ReturnStatement, Statement,
-    Str, Term, Variable, WhileStatement, indexOpr, isAssignmentToken
+    Str, Term, TypeExpression, TypedDeclarationStatement, Variable, WhileStatement, indexOpr, isAssignmentToken
 } from "./syntax.js";
+import type { PythonLanguageProfile } from "./syntax.js";
+
+/** 構文解析の指定。省略時は既存教材のstandardを維持する。 */
+export interface PythonParseOptions {
+    /** serverの指定は追加構文を読むためのもので、実行APIを有効にしない。 */
+    profile?: PythonLanguageProfile;
+}
 
 /** 改行を保持し、Pythonサブセットを再帰下降で解析する。 */
 export class Parser {
@@ -33,11 +40,15 @@ export class Parser {
      * 入力トークンの末尾で使用する安全なeotトークン。
      */
     private readonly endToken: Token;
+    /** 型引数・型付き宣言を受理する言語プロファイル。 */
+    private readonly profile: PythonLanguageProfile;
 
     /**
      * この型の状態と依存先を初期化する。
      */
-    constructor(/** 字句解析で得た元位置付きのトークン列。 */ public tokens: Token[], /** 次に解析するトークンの添字。next()が更新する。 */ public tokenPos = 0) {
+    constructor(/** 字句解析で得た元位置付きのトークン列。 */ public tokens: Token[], /** 次に解析するトークンの添字。next()が更新する。 */ public tokenPos = 0,
+        /** 省略時はstandard。既存の2引数の呼出しを維持する。 */ options: PythonParseOptions = {}) {
+        this.profile = options.profile ?? "standard";
         const position = tokens.length === 0 ? 0 : tokens[tokens.length - 1].charPos;
         this.endToken = new Token(TokenType.eot, TokenSubType.unknown, "", position);
     }
@@ -182,7 +193,7 @@ export class Parser {
             statements.push(this.parseStatement());
             this.skipNewLine();
         }
-        const module = new Module(new BlockStatement(statements));
+        const module = new Module(new BlockStatement(statements), this.profile);
         module.setParent();
         return module;
     }
@@ -268,7 +279,21 @@ export class Parser {
         if (this.isToken("import") || this.isToken("from")) {
             return this.readImport();
         }
+        if (this.profile === "server" && this.token.typeTkn === TokenType.identifier
+            && this.tokenIs(this.tokens[this.tokenPos + 1], ":")) {
+            return this.readTypedDeclaration();
+        }
         return this.at(new CallStatement(this.parseAssignment()), position);
+    }
+
+    /** 名前・型・任意の初期値を読み、初期値なしをundefinedとして保持する。serverからだけ呼ぶ。 */
+    private readTypedDeclaration(): TypedDeclarationStatement {
+        const position = this.token.charPos;
+        const name = this.readName();
+        this.nextToken(":");
+        const annotation = this.readAnnotation();
+        const value = this.match("=") ? this.LogicalExpression() : undefined;
+        return this.at(new TypedDeclarationStatement(name, annotation, value), position);
     }
 
     /** コロンの後の単一の単純文、または改行とINDENTで始まる文列。 */
@@ -433,11 +458,24 @@ export class Parser {
         }
     }
 
-    /** int・float・None・InF32・OutF32などの単純名を保持する。許可型は意味解析で検査する。 */
-    private readAnnotation(): RefVar {
+    /**
+     * 型名と、serverの場合は入れ子の型引数を読む。値の添字Appは作らない。
+     * standardは従来の単純名だけを受理する。未知の型名と引数個数は意味解析で診断する。
+     */
+    private readAnnotation(): TypeExpression {
         const position = this.token.charPos;
         const name = this.isToken("None") ? this.readText() : this.readName();
-        return this.at(new RefVar(name), position);
+        const argumentsList: TypeExpression[] = [];
+        if (this.profile === "server" && this.match("[")) {
+            if (this.isToken("]")) {
+                this.fail("型引数を空にはできません");
+            }
+            do {
+                argumentsList.push(this.readAnnotation());
+            } while (this.match(",") && !this.isToken("]"));
+            this.nextToken("]");
+        }
+        return this.at(new TypeExpression(name, argumentsList), position);
     }
 
     /** ドットで連なるimport用のモジュール名を読む。 */
@@ -828,10 +866,11 @@ export class Parser {
  * ソース文字列からPython用Moduleを作る入口。
  *
  * 構文解析後の名前解決・型推論とimportなしのdevice API利用はsemantic.tsが担当する。
- * parsePythonは同期APIのまま保ち、利用側がawait analyzePython(module)を続けて呼ぶ。
+ * options省略時は既存のstandard。serverはserver-semantic.tsの宣言解析へ渡し、実行経路へ渡さない。
+ * 型注釈も通常のASTとして親参照と元位置を持ち、toString()でソースへ再生成できる。
  */
-export function parsePython(text: string): Module {
-    const module = new Parser(lexicalAnalysis(text)).parseSource();
+export function parsePython(text: string, options: PythonParseOptions = {}): Module {
+    const module = new Parser(lexicalAnalysis(text), 0, options).parseSource();
     module.source = text;
     return module;
 }

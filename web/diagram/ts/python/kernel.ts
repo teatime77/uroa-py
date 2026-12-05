@@ -7,7 +7,7 @@
 import {
     AbstractSyntaxNode, App, BlockStatement, CallStatement, ConstNum, Fn, ForStatement,
     IfStatement, KeywordArgument, Module, RefVar, ReturnStatement, Statement, Term, WhileStatement,
-    Variable, indexOpr
+    TypeExpression, Variable, indexOpr
 } from "./syntax";
 
 /** カーネル内だけの静的型。配列モードとboolをVMのobject/intへ混ぜない。 */
@@ -126,9 +126,12 @@ export function analyzePythonKernels(
     };
 
     /** 明示型を読む。欠落と未対応名を元の注釈または宣言位置で診断する。 */
-    const annotation = (node: AbstractSyntaxNode, value: RefVar | undefined): PythonKernelType => {
+    const annotation = (node: AbstractSyntaxNode, value: TypeExpression | undefined): PythonKernelType => {
         if (value === undefined) {
             return fail(node, "カーネルとスカラーヘルパーは引数・戻り値の型注釈が必要です");
+        }
+        if (value.typeArguments.length !== 0) {
+            return fail(value, "カーネルの型注釈は型引数のない単純名にしてください");
         }
         return annotationTypes.get(value.name) ?? fail(value, `未対応の型注釈です: ${value.name}`);
     };
