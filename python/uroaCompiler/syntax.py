@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import builtins
 import ast
-from abc import ABC, abstractmethod
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypeAlias
 
@@ -17,11 +15,19 @@ indexOpr: str = "t[i]"
 
 binaryPrecedence = {"or": 1, "and": 2, "==": 4, "!=": 4, "<": 4, ">": 4, "<=": 4, ">=": 4, "in": 4, "is": 4, "not in": 4, "is not": 4, "|": 5, "^": 6, "&": 7, "<<": 8, ">>": 8, "+": 9, "-": 9, "*": 10, "/": 10, "//": 10, "%": 10, "**": 12}
 
-@dataclass(eq=False, kw_only=True)
 class _StatementImportsItem:
     """TypeScriptの無名レコード（StatementImportsItem）に対応する型宣言。"""
     name: str  # 宣言または解決する名前。
     alias: str | None  # aliasに対応する値。
+
+    def __init__(self, name: str, alias: str | None) -> None:
+        """importする名前と別名を保持する。
+
+        :param name: importする名前。
+        :param alias: 明示的な別名。省略時はNone。
+        """
+        self.name = name
+        self.alias = alias
 
 
 # 構文と制約を選ぶ言語プロファイル。機器やCPU等の実行先とは区別する。
@@ -60,7 +66,7 @@ def formatSuite(block: BlockStatement) -> str:
     return "\n".join("    " + line for line in source.split("\n"))
 
 
-class AbstractSyntaxNode(ABC):
+class AbstractSyntaxNode:
     """Python用構文木の基底。charPosは元ソース中のUTF-16位置。"""
     charPos: int  # 元のPythonソース内のUTF-16位置。
     parent: AbstractSyntaxNode | None  # 構文木の親ノード。setParent()が全体の構築後に設定する。
@@ -74,7 +80,6 @@ class AbstractSyntaxNode(ABC):
         self._str = None
         self.pythonNode = None
 
-    @abstractmethod
     def toString(self) -> str:
         """
         この構文木をPythonのソース表現へ変換し、必要な括弧・字下げを補う。
@@ -82,7 +87,6 @@ class AbstractSyntaxNode(ABC):
         """
         raise NotImplementedError("派生クラスでソース表現を実装してください。")
 
-    @property
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
         このノードが直接所有する子ノードを構文上の順序で返す。
@@ -96,7 +100,7 @@ class AbstractSyntaxNode(ABC):
         :param parent: 設定する親ノード。最外側はNone。
         """
         self.parent = parent
-        for child in self.children:
+        for child in self.children():
             child.setParent(self)
 
     def getAll(self, alls: builtins.list[AbstractSyntaxNode]) -> None:
@@ -105,7 +109,7 @@ class AbstractSyntaxNode(ABC):
         :param alls: 走査したノードを追加する一覧。
         """
         alls.append(self)
-        for child in self.children:
+        for child in self.children():
             child.getAll(alls)
 
     def ancestors(self) -> builtins.list[AbstractSyntaxNode]:
@@ -143,7 +147,6 @@ class TypeExpression(AbstractSyntaxNode):
         self.name = name
         self.typeArguments = [] if typeArguments is None else typeArguments
 
-    @property
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
         型引数を親参照の設定と木の走査へ含める。
@@ -175,14 +178,14 @@ class Term(AbstractSyntaxNode):
         :param fncName: 照合する関数名または演算子名。
         :return: 条件を満たすかを示す判定結果。
         """
-        return isinstance(self, App) and self.fncName == fncName
+        return isinstance(self, App) and self.fncName() == fncName
 
     def isAssignmentApp(self) -> bool:
         """
         単純代入または複合代入を表すAppであるかを調べる。
         :return: 条件を満たすかを示す判定結果。
         """
-        return isinstance(self, App) and isAssignmentToken(self.fncName)
+        return isinstance(self, App) and isAssignmentToken(self.fncName())
 
 
 class ConstNum(Term):
@@ -265,7 +268,6 @@ class KeywordArgument(Term):
         self.name = name
         self.value = value
 
-    @property
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
         値の式だけをスコープ走査へ渡す。
@@ -298,7 +300,6 @@ class App(Term):
         self.args = args
         self.comparisonOperators = []
 
-    @property
     def fncName(self) -> str:
         """
         演算子または呼出し先の識別名を返す。
@@ -306,7 +307,6 @@ class App(Term):
         """
         return self.fnc.name
 
-    @property
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
         このノードが直接所有する子ノードを構文上の順序で返す。
@@ -319,7 +319,7 @@ class App(Term):
         括弧を補う判定に使用する、この式の結合の強さを返す。
         :return: 式の結合の強さ。
         """
-        name = self.fncName
+        name = self.fncName()
         if isAssignmentToken(name):
             return 0
         if name == "not":
@@ -337,7 +337,7 @@ class App(Term):
         演算子の結合順と子の優先順位を保って、Appの原文表現を組み立てる。
         :return: この呼出し・演算式のソース表現。
         """
-        name = self.fncName
+        name = self.fncName()
         args = self.args
         if name == "[]":
             return "[" + ", ".join(arg.toString() for arg in args) + "]"
@@ -370,7 +370,7 @@ class App(Term):
             for arg in args:
                 if isinstance(arg, Str):
                     parts.append(arg.text)
-                elif isinstance(arg, App) and arg.fncName == "@format":
+                elif isinstance(arg, App) and arg.fncName() == "@format":
                     formatText = arg.args[1]
                     if not isinstance(formatText, Str):
                         raise TypeError("書式指定には文字列ノードが必要です")
@@ -443,7 +443,6 @@ class TypedDeclarationStatement(Statement):
         self.annotation = annotation
         self.value = value
 
-    @property
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
         型注釈と任意の初期値を、元の順に返す。
@@ -471,7 +470,6 @@ class CallStatement(Statement):
         super().__init__()
         self.app = app
 
-    @property
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
         このノードが直接所有する子ノードを構文上の順序で返す。
@@ -499,7 +497,6 @@ class GlobalStatement(Statement):
         super().__init__()
         self.names = names
 
-    @property
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
         このノードが直接所有する子ノードを構文上の順序で返す。
@@ -527,7 +524,6 @@ class ReturnStatement(Statement):
         super().__init__()
         self.value = value
 
-    @property
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
         このノードが直接所有する子ノードを構文上の順序で返す。
@@ -555,7 +551,6 @@ class BlockStatement(Statement):
         super().__init__()
         self.statements = statements
 
-    @property
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
         このノードが直接所有する子ノードを構文上の順序で返す。
@@ -598,7 +593,6 @@ class IfStatement(Statement):
         self.elseIf = elseIf
         self.elseBlock = elseBlock
 
-    @property
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
         このノードが直接所有する子ノードを構文上の順序で返す。
@@ -634,7 +628,6 @@ class WhileStatement(Statement):
         self.condition = condition
         self.block = block
 
-    @property
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
         このノードが直接所有する子ノードを構文上の順序で返す。
@@ -657,7 +650,6 @@ class Variable(AbstractSyntaxNode):
     parameterKind: Literal["positional", "keywordOnly", "vararg", "kwarg"]  # 仮引数の指定方法。
     name: str  # 表示・保存・名前解決に使用する名前。
 
-    @property
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
         型注釈にも元位置と親参照を設定する。
@@ -702,7 +694,6 @@ class ForStatement(Statement):
         self.list = list
         self.block = block
 
-    @property
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
         このノードが直接所有する子ノードを構文上の順序で返す。
@@ -742,7 +733,6 @@ class Fn(Statement):
         self.decorators = []
         self.returnAnnotation = None
 
-    @property
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
         このノードが直接所有する子ノードを構文上の順序で返す。
@@ -784,7 +774,6 @@ class ClassDefinition(Statement):
         self.remote = False
         self.baseClasses = []
 
-    @property
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
         メソッド・クラス本体の親子関係と元位置を保持する。
@@ -812,7 +801,6 @@ class Domain(AbstractSyntaxNode):
         super().__init__()
         self.block = block
 
-    @property
     def fns(self) -> builtins.list[Fn]:
         """
         このスコープの直下に宣言された関数だけを取り出す。
@@ -820,7 +808,6 @@ class Domain(AbstractSyntaxNode):
         """
         return [item for item in self.block.statements if isinstance(item, Fn)]
 
-    @property
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
         このノードが直接所有する子ノードを構文上の順序で返す。

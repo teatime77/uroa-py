@@ -273,3 +273,11 @@ def property(function: T) -> T:
     """
     ...
 
+def ord(value: str) -> int:
+    """1文字のUnicodeコードポイントを取得する。
+
+    :param value: 1文字の文字列。
+    :return: Unicodeコードポイントの整数値。
+    """
+    ...
+

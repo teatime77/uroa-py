@@ -671,7 +671,7 @@ class PythonResolver:
         """
         if isinstance(term, RefVar):
             return self.binding(term)
-        if isinstance(term, App) and term.fncName == ".":
+        if isinstance(term, App) and term.fncName() == ".":
             receiver = self.qualifiedBinding(term.args[0])
             if receiver is not None and receiver.kind == "module":
                 assert isinstance(term.args[1], RefVar), "属性名には名前参照が必要です"
@@ -1020,7 +1020,7 @@ class PythonResolver:
                     for item in nodes:
                         if statement.name == "__init__" and isinstance(item, App) and item.isAssignmentApp():
                             target = item.args[0]
-                            if isinstance(target, App) and target.fncName == "." and isinstance(target.args[0], RefVar) and target.args[0].name == "self":
+                            if isinstance(target, App) and target.fncName() == "." and isinstance(target.args[0], RefVar) and target.args[0].name == "self":
                                 assert isinstance(target.args[1], RefVar), "属性名には名前参照が必要です"
                                 self.userFields[owner].setdefault(target.args[1].name, target)
                 elif isinstance(statement, TypedDeclarationStatement):
@@ -1145,7 +1145,7 @@ class PythonResolver:
         :param app: 対象の呼出し式または演算式。
         :return: モジュール呼出しとして処理した場合はTrue。
         """
-        if app.fncName != "()" or not isinstance(app.args[0], App) or app.args[0].fncName != ".":
+        if app.fncName() != "()" or not isinstance(app.args[0], App) or app.args[0].fncName() != ".":
             return False
         target = app.args[0]
         receiver = self.qualifiedBinding(target.args[0])
@@ -1164,7 +1164,7 @@ class PythonResolver:
         if shape is None:
             self.remember(app, self.fail(app, "shape引数が必要です"))
             return True
-        axes = shape.args if isinstance(shape, App) and shape.fncName == "," else [shape]
+        axes = shape.args if isinstance(shape, App) and shape.fncName() == "," else [shape]
         for axis in axes:
             self.requireNumeric(self.expression(axis), axis, True)
         dtype = "float32"
@@ -1172,7 +1172,7 @@ class PythonResolver:
         for item in arguments:
             if item.parameter.name == "dtype":
                 value = item.value
-                valueReceiver = self.qualifiedBinding(value.args[0]) if isinstance(value, App) and value.fncName == "." and isinstance(value.args[0], RefVar) else None
+                valueReceiver = self.qualifiedBinding(value.args[0]) if isinstance(value, App) and value.fncName() == "." and isinstance(value.args[0], RefVar) else None
                 if isinstance(value, App) and valueReceiver is not None and valueReceiver.kind == "builtinModule":
                     assert isinstance(value.args[1], RefVar), "属性名には名前参照が必要です"
                     dtypeName = value.args[1].name
@@ -1423,8 +1423,8 @@ class PythonResolver:
         """
         if self.resolveModuleCall(app):
             return self.types.get(app)
-        target = app.args[0] if app.fncName == "()" else app.fnc
-        args = app.args[1:] if app.fncName == "()" else app.args
+        target = app.args[0] if app.fncName() == "()" else app.fnc
+        args = app.args[1:] if app.fncName() == "()" else app.args
         if isinstance(target, RefVar) and target.name in {"range", "len", "int", "float", "str", "bool", "list", "tuple", "sum", "launch"}:
             return self.builtinCall(target.name, app, args)
         binding = self.qualifiedBinding(target)
@@ -1450,7 +1450,7 @@ class PythonResolver:
             self.calls[app] = _PythonCallAlternative1(kind="constructor", owner=owner, definition=owner.constructor)
             self.nativeArguments(app, args, owner.constructor)
             return owner.constructor.resultType
-        if isinstance(target, App) and target.fncName == ".":
+        if isinstance(target, App) and target.fncName() == ".":
             owner = self.owner(target.args[0])
             if owner is None:
                 return None
@@ -1558,7 +1558,7 @@ class PythonResolver:
         for argument in app.args:
             if isinstance(argument, Str):
                 continue
-            if isinstance(argument, App) and argument.fncName == "@format":
+            if isinstance(argument, App) and argument.fncName() == "@format":
                 type = self.expression(argument.args[0])
                 assert isinstance(argument.args[1], Str), "書式指定には文字列ノードが必要です"
                 format = argument.args[1].text
@@ -1578,7 +1578,7 @@ class PythonResolver:
         :param app: 対象の呼出し式または演算式。
         :return: 演算結果の型。推論途中はundefined、制約違反はerror。
         """
-        operator = app.fncName
+        operator = app.fncName()
         if operator == ".":
             assert isinstance(app.args[1], RefVar), "属性名には名前参照が必要です"
             binding = self.qualifiedBinding(app)
@@ -1671,8 +1671,8 @@ class PythonResolver:
         """
         target, right = app.args
         type = self.expression(right)
-        if app.fncName != "=":
-            operation = App(RefVar(app.fncName[:-1]), [target, right])
+        if app.fncName() != "=":
+            operation = App(RefVar(app.fncName()[:-1]), [target, right])
             operation.charPos = app.charPos
             type = self.operation(operation)
         if target in self.invalidDeclarations:
@@ -1689,7 +1689,7 @@ class PythonResolver:
             else:
                 self.update(variable, type, app)
             self.remember(target, variable.type)
-        elif isinstance(target, App) and target.fncName == indexOpr:
+        elif isinstance(target, App) and target.fncName() == indexOpr:
             expected = self.arrayItem(target, True)
             owner = self.owner(target.args[0])
             if owner is not None and owner.array is not None and owner.array.dtype == "object":
@@ -1702,7 +1702,7 @@ class PythonResolver:
                         self.changed = True
             elif expected is not None:
                 self.compatible(type, expected, right)
-        elif isinstance(target, App) and target.fncName == ".":
+        elif isinstance(target, App) and target.fncName() == ".":
             receiver = self.qualifiedBinding(target.args[0])
             if receiver is not None and receiver.kind == "module":
                 self.fail(target, "他モジュールの大域変数への属性代入は未対応です")

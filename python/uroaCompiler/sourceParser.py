@@ -30,7 +30,6 @@ class PythonExpression(Term):
         self.pythonNode = node
         self.nodes = children
 
-    @property
     def children(self) -> list[AbstractSyntaxNode]:
         """直接の子ノードを返す。
 
@@ -60,7 +59,6 @@ class PythonStatement(Statement):
         self.pythonNode = node
         self.nodes = children
 
-    @property
     def children(self) -> list[AbstractSyntaxNode]:
         """直接の子ノードを返す。
 

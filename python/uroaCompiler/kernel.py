@@ -83,9 +83,9 @@ def constantInteger(term: Term) -> int | None:
     """
     if isinstance(term, ConstNum) and isinstance(term.value, int):
         return term.value
-    if isinstance(term, App) and len(term.args) == 1 and term.fncName in {"+", "-"}:
+    if isinstance(term, App) and len(term.args) == 1 and term.fncName() in {"+", "-"}:
         value = constantInteger(term.args[0])
-        return None if value is None else -value if term.fncName == "-" else value
+        return None if value is None else -value if term.fncName() == "-" else value
     return None
 
 
@@ -172,7 +172,7 @@ def analyzePythonKernels(
                 result = fail(term, "カーネルで未初期化または大域の名前は参照できません: " + term.name)
             if result in {"in_f32", "out_f32"}:
                 result = fail(term, "配列は添字またはlenの対象にしてください")
-        elif isinstance(term, App) and term.fncName == indexOpr:
+        elif isinstance(term, App) and term.fncName() == indexOpr:
             receiver = term.args[0]
             if len(term.args) != 2 or not isinstance(receiver, RefVar) or variables.get(receiver.name) not in {"in_f32", "out_f32"}:
                 result = fail(term, "カーネルの添字はInF32・OutF32の1次元配列にしてください")
@@ -181,13 +181,13 @@ def analyzePythonKernels(
             else:
                 require(term.args[1], expression(term.args[1], fn, variables, initialized), "int")
                 result = "float"
-        elif isinstance(term, App) and term.fncName == "len":
+        elif isinstance(term, App) and term.fncName() == "len":
             if len(term.args) != 1 or not isinstance(term.args[0], RefVar) or variables.get(term.args[0].name) not in {"in_f32", "out_f32"}:
                 result = fail(term, "lenの対象はカーネル引数の配列にしてください")
             else:
                 result = "int"
-        elif isinstance(term, App) and term.fncName in functions:
-            target = functions[term.fncName]
+        elif isinstance(term, App) and term.fncName() in functions:
+            target = functions[term.fncName()]
             helper = helpers.get(target.name)
             if helper is None:
                 helper = signature(target, False)
@@ -205,12 +205,12 @@ def analyzePythonKernels(
             result = helper.returnType
         elif isinstance(term, App):
             values = [expression(item, fn, variables, initialized) for item in term.args]
-            if term.fncName in {"<compare>", "not", "and", "or"}:
+            if term.fncName() in {"<compare>", "not", "and", "or"}:
                 result = "bool"
-            elif term.fncName not in {"+", "-", "*", "/", "//", "%", "**", "~", "&", "|", "^", "<<", ">>"} or any(not isNumeric(value) for value in values):
+            elif term.fncName() not in {"+", "-", "*", "/", "//", "%", "**", "~", "&", "|", "^", "<<", ">>"} or any(not isNumeric(value) for value in values):
                 result = fail(term, "カーネルに未対応の演算・呼出しです")
             else:
-                result = "float" if "float" in values or term.fncName == "/" else "int"
+                result = "float" if "float" in values or term.fncName() == "/" else "int"
         else:
             result = fail(term, "カーネルでは数値式だけを使用してください")
         types[term] = result
@@ -240,9 +240,9 @@ def analyzePythonKernels(
                     else:
                         variables[target.name] = value
                     initialized.add(target.name)
-                elif isinstance(target, App) and target.fncName == indexOpr and len(target.args) == 2:
+                elif isinstance(target, App) and target.fncName() == indexOpr and len(target.args) == 2:
                     receiver, index = target.args
-                    if not isinstance(receiver, RefVar) or variables.get(receiver.name) != "out_f32" or not isinstance(index, RefVar) or not fn.parameters or index.name != fn.parameters[0].name or app.fncName != "=":
+                    if not isinstance(receiver, RefVar) or variables.get(receiver.name) != "out_f32" or not isinstance(index, RefVar) or not fn.parameters or index.name != fn.parameters[0].name or app.fncName() != "=":
                         fail(target, "出力はOutF32のout[i]へ単純代入してください")
                     require(right, value, "float")
                 else:
@@ -259,7 +259,7 @@ def analyzePythonKernels(
                 expression(statement.condition, fn, variables, initialized)
                 block(statement.block, fn, variables, initialized, readonly)
             elif isinstance(statement, ForStatement):
-                if not isinstance(statement.list, App) or statement.list.fncName != "range":
+                if not isinstance(statement.list, App) or statement.list.fncName() != "range":
                     fail(statement, "カーネルのforはrangeだけに対応しています")
                 else:
                     for item in statement.list.args:

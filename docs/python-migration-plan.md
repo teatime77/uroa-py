@@ -20,6 +20,8 @@ DB・自動証明・業務アプリケーションの開発方針は[Formal開�
 
 本書は将来の作業を記載する。実装時の入出力・形式・制約の正本は、対応するソースの宣言・定義付近のコメントに置く。
 
+現在の作業範囲は字句解析・構文解析・変数参照の解決・型推論までとする。実装の単純さを最優先し、TypeScript版の直接的な移植を基本とする。コード生成器の移植、コンパイラ自身のVM実行、形式検証への対応はこの作業に含めない。`keyword`・`re`・`json`・`enum`・`pathlib`の置換は後回しにする。
+
 Python版フロントエンドは`python/uroaCompiler/`に置く。教材向けの構文範囲を超えるソースは、CPythonの`ast`で読み取り、`sourceParser.py`で位置付き構文木に対応付け、`sourceSemantic.py`で参照解決と型推論を行う。コンパイラ自身が使うデコレーター・継承・複合型注釈・内包表記・例外処理をこの経路で扱う。標準ライブラリの宣言は`stubs/*.pyi`に置き、解析対象をimport・実行しない。この経路の結果は静的解析専用であり、VM用コード生成やコンパイラ自身のVM実行への対応を意味しない。
 
 ## 2. 現在の構成と移行後の分担
@@ -116,7 +118,7 @@ CalcBlock・CompareBlockが使う数式解析器は`web/shared/parser/`にあり
 | [semantic.py](../python/uroaCompiler/semantic.py) | `semantic.ts` | API・変数・関数・束縛・推論結果の型、`PythonResolver`、`resolvePython`、`analyzePython` |
 | [moduleLoader.py](../python/uroaCompiler/moduleLoader.py) | Python版で追加 | `.py`・`.pyi`の読込み、import先の公開名、解析状態とクラスIDの共有 |
 
-クラス名・メソッド名・関数名・フィールド名はTypeScript版を維持する。既存の`PrimaryExpression`等も同じ綴りを保ち、snake_caseへ変換しない。Pythonで必要なコンストラクターだけは`__init__`とし、getterは同名の`property`として宣言する。`Token`の既存の引数`sub_type`・`char_pos`は、camelCaseの`subType`・`charPos`に揃える。
+クラス名・メソッド名・関数名・フィールド名はTypeScript版を維持する。既存の`PrimaryExpression`等も同じ綴りを保ち、snake_caseへ変換しない。Pythonで必要なコンストラクターだけは`__init__`とする。構文木とパーサーのgetterは同名の通常メソッドとし、`children()`・`fncName()`・`token()`のように呼び出す。`Token`の引数名はcamelCaseの`subType`・`charPos`に揃える。
 
 TypeScriptのinterfaceと無名レコードは、型付きフィールドを持つデータクラスとして実装する。ASTは親参照と元位置を持つ通常のクラスとし、変数参照・式の型・呼出し先等の対応表は構文木と別に保持する。型推論は関数の引数・戻り値を共有し、収束後に診断とスロット配置を確定する。実装言語はCPythonだが、解析対象にCPythonの任意の動的機能を認める意味ではない。
 

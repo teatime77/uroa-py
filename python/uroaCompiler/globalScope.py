@@ -35,11 +35,11 @@ def collectScopeGlobals(
         elif isinstance(term, KeywordArgument):
             expression(term.value)
         elif isinstance(term, App):
-            if term.fncName == ".":
+            if term.fncName() == ".":
                 expression(term.args[0])
                 return
-            if term.fncName.isidentifier():
-                seen.add(term.fncName)
+            if term.fncName().isidentifier():
+                seen.add(term.fncName())
             for argument in term.args:
                 expression(argument)
 

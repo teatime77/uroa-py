@@ -42,10 +42,11 @@ class Match:
         ...
 class Pattern:
     """Patternの属性と継承関係を表す解析専用の宣言。"""
-    def match(self, text: str) -> Match | None:
+    def match(self, text: str, pos: int = 0) -> Match | None:
         """matchの入出力を宣言する。
 
         :param text: textとして渡す値。
+        :param pos: 照合を開始する文字位置。
         :return: 宣言されたMatch | None型の結果。
         """
         ...
