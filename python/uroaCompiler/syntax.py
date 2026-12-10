@@ -7,6 +7,7 @@ import元・相対指定・仮引数の既定値は未評価の構文情報と�
 from __future__ import annotations
 
 import builtins
+import ast
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,12 +65,14 @@ class AbstractSyntaxNode(ABC):
     charPos: int  # 元のPythonソース内のUTF-16位置。
     parent: AbstractSyntaxNode | None  # 構文木の親ノード。setParent()が全体の構築後に設定する。
     _str: str | None  # このノードを単独でソース化した結果のキャッシュ。親の括弧や字下げは含めない。
+    pythonNode: ast.AST | None  # CPythonで読み取った元の構文。手動構築時はNone。
 
     def __init__(self) -> None:
         """元位置・親参照・ソース表現のキャッシュを初期化する。"""
         self.charPos = 0
         self.parent = None
         self._str = None
+        self.pythonNode = None
 
     @abstractmethod
     def toString(self) -> str:
@@ -368,7 +371,10 @@ class App(Term):
                 if isinstance(arg, Str):
                     parts.append(arg.text)
                 elif isinstance(arg, App) and arg.fncName == "@format":
-                    parts.append("{" + arg.args[0].toString() + ":" + arg.args[1].text + "}")
+                    formatText = arg.args[1]
+                    if not isinstance(formatText, Str):
+                        raise TypeError("書式指定には文字列ノードが必要です")
+                    parts.append("{" + arg.args[0].toString() + ":" + formatText.text + "}")
                 else:
                     parts.append("{" + arg.toString() + "}")
             return 'f"' + "".join(parts) + '"'
@@ -423,7 +429,7 @@ class TypedDeclarationStatement(Statement):
     """formalのname: Typeまたはname: Type = value。局所変数・大域変数・フィールドの宣言を表す。"""
     name: str  # 宣言または解決する名前。
     annotation: TypeExpression  # 宣言に付いた型注釈。
-    value: Term  # 対象の値または式。
+    value: Term | None  # 省略できる初期値。
 
     def __init__(self, name: str, annotation: TypeExpression, value: Term | None = None) -> None:
         """
@@ -648,7 +654,7 @@ class Variable(AbstractSyntaxNode):
     """関数の仮引数とforの束縛先。型注釈は評価せず、名前と位置を保持する。"""
     annotation: TypeExpression | None  # 仮引数の型注釈。単純名と型引数を同じASTで扱い、実行時の名前参照にはしない。
     defaultValue: Term | None  # 宣言された既定値の式。未評価で保持する。
-    parameterKind: Literal["positional", "keywordOnly"]  # 位置引数とキーワード専用引数の区別。
+    parameterKind: Literal["positional", "keywordOnly", "vararg", "kwarg"]  # 仮引数の指定方法。
     name: str  # 表示・保存・名前解決に使用する名前。
 
     @property
@@ -715,7 +721,7 @@ class ForStatement(Statement):
 class Fn(Statement):
     """Pythonのdefは実行順を保つため、文列中にも保持する。"""
     asynchronous: bool  # Remoteの応答をFutureで受ける宣言。コルーチン・awaitの実行機構は含まない。
-    decorators: builtins.list[RefVar]  # 単純名のデコレーター。実行せず、kernel.tsが許可範囲を検査する。
+    decorators: builtins.list[Term]  # デコレーターの式。対象コードを実行せずに保持する。
     returnAnnotation: TypeExpression | None  # 戻り値の型注釈。意味解析が型引数と使用位置も検証する。
     name: str  # 表示・保存・名前解決に使用する名前。
     args: builtins.list[Variable]  # 宣言順に保持する仮引数名の一覧。
@@ -755,13 +761,14 @@ class Fn(Statement):
                 args.append("*")
             args.append(argument.toString())
         result = " -> " + self.returnAnnotation.toString() if self.returnAnnotation is not None else ""
-        decorators = "".join("@" + decorator.name + "\n" for decorator in self.decorators)
+        decorators = "".join("@" + decorator.toString() + "\n" for decorator in self.decorators)
         return decorators + ("async " if self.asynchronous else "") + "def " + self.name + "(" + ", ".join(args) + ")" + result + ":\n" + formatSuite(self.block)
 
 
 class ClassDefinition(Statement):
     """ユーザークラスの宣言。機器APIのクラスとは異なり、元ソースのメソッド本体を保持する。"""
-    remote: bool  # Remoteだけを公開対象の印として許す。通常の基底クラス・継承探索は行わない。
+    remote: bool  # Remoteを公開対象の印として保持する。通常の継承はCPython ASTの解析経路で扱う。
+    baseClasses: builtins.list[TypeExpression]  # 宣言された基底クラスと型引数。
     name: str  # 宣言されたクラス名。
     block: BlockStatement  # メソッド等をソース順に保持するクラス本体。
 
@@ -775,6 +782,7 @@ class ClassDefinition(Statement):
         self.name = name
         self.block = block
         self.remote = False
+        self.baseClasses = []
 
     @property
     def children(self) -> builtins.list[AbstractSyntaxNode]:
@@ -833,6 +841,8 @@ class Module(Domain):
     source: str | None  # charPosに対応する元のPythonソース。parsePythonで設定する。
     sourcePath: Path | None  # 相対importの基準と診断に使う元ファイル。
     isStub: bool  # .pyiの宣言専用モジュールかを示す。コードを実行しない。
+    pythonTree: ast.Module | None  # 完全なPython構文の意味解析に使うAST。
+    pythonNodes: dict[ast.AST, AbstractSyntaxNode]  # 元のASTから既存構文木への対応。
     profile: PythonLanguageProfile  # 構文を読み取る言語プロファイル。
 
     def __init__(self, block: BlockStatement, profile: PythonLanguageProfile = "standard") -> None:
@@ -846,3 +856,5 @@ class Module(Domain):
         self.source = None
         self.sourcePath = None
         self.isStub = False
+        self.pythonTree = None
+        self.pythonNodes = {}

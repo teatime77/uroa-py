@@ -49,6 +49,7 @@ class Token:
     text: str  # 部品に表示する文字列。
     charPos: int  # 元のPythonソース内のUTF-16位置。自動生成命令では-1を使う。
     rawText: str  # 引用符等を含む字句の原文。構文木のソース再生成に使う。
+    sourceText: str | None  # 完全な構文解析に渡す元ソースへの共有参照。
 
     def __init__(self, type: TokenType, subType: TokenSubType, text: str, charPos: int) -> None:
         """
@@ -63,6 +64,7 @@ class Token:
         self.text = text
         self.charPos = charPos
         self.rawText = text
+        self.sourceText = None
 
 
 def lexicalAnalysis(text: str) -> builtins.list[Token]:
@@ -150,6 +152,7 @@ def lexicalAnalysis(text: str) -> builtins.list[Token]:
                 raise SyntaxError(f"不正な文字です: {raw!r} (charPos={pos})")
             current = Token(tokenType, subtype, value, pos)
             current.rawText = raw
+            current.sourceText = text
             result.append(current)
     except (tokenize.TokenError, IndentationError) as error:
         point = error.args[1] if isinstance(error, tokenize.TokenError) else (error.lineno or 1, max(0, (error.offset or 1) - 1))

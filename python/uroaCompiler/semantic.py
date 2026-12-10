@@ -2,7 +2,9 @@
 
 構文木を変更せず、対応表をPythonAnalysisへ格納する。
 Noneは未定型、kind="none"は言語のNone型、kind="error"は診断依存型である。
-import先はmoduleLoader.pyが.pyと専用.pyiから読み、対象コードは実行しない。
+教材の構文ではmoduleLoader.pyが.pyと専用.pyiを読む。
+CPython ASTを持つソースはsourceSemantic.pyで解析し、相対・循環importも解決する。
+どちらも対象コードを実行せず、標準ライブラリの型は専用.pyiだけから得る。
 一つのimportグラフでAPIとクラスIDを共有し、型が収束した後に診断と配置を確定する。
 診断がある結果はコード生成に使えない。Formal専用解析・コード生成・VM接続は対象外。
 """
@@ -24,6 +26,7 @@ from .syntax import (AbstractSyntaxNode, App, BlockStatement, CallStatement, Cla
 from .globalScope import collectScopeGlobals
 from .kernel import PythonKernelAnalysis, PythonKernelFunction, PythonKernelLaunch, analyzePythonKernels
 from .moduleApi import ModuleCallBinding, ModuleDefinition, bindModuleArguments, readModuleDefinitions
+from .staticTypes import StaticSymbol, StaticType
 if TYPE_CHECKING:
     from .moduleLoader import ModuleLoader, PythonModule
 
@@ -121,6 +124,13 @@ class _PythonBindingBuiltinModule:
 
 
 @dataclass(eq=False, kw_only=True)
+class _PythonBindingSource:
+    """完全なPython構文を静的解析した宣言への参照。"""
+    kind: Literal["source"]
+    definition: StaticSymbol
+
+
+@dataclass(eq=False, kw_only=True)
 class _PythonCallAlternative1:
     """TypeScriptの無名レコード（PythonCallAlternative1）に対応する型宣言。"""
     kind: Literal["constructor", "method"]  # kindに対応する値。
@@ -170,7 +180,7 @@ class _PythonAnalysisOptionsRemote:
 
 
 # 意味解析で扱う数値・文字列・None・ユーザー／APIオブジェクトの型。
-PythonType: TypeAlias = _PythonTypeAlternative1 | _PythonTypeAlternative2
+PythonType: TypeAlias = _PythonTypeAlternative1 | _PythonTypeAlternative2 | StaticType
 
 
 @dataclass(eq=False, kw_only=True)
@@ -251,7 +261,7 @@ class PythonFunction:
 PythonBinding: TypeAlias = (
     _PythonBindingAlternative1 | _PythonBindingAlternative2 | _PythonBindingAlternative3
     | _PythonBindingAlternative4 | _PythonBindingAlternative5 | _PythonBindingAlternative6
-    | _PythonBindingModule | _PythonBindingBuiltinModule
+    | _PythonBindingModule | _PythonBindingBuiltinModule | _PythonBindingSource
 )
 
 
@@ -276,6 +286,8 @@ class PythonAnalysis:
 
     diagnosticsが空の場合だけ、全変数・戻り値の型とスロット配置が確定する。
     診断がある場合は部分的な解析結果を返すが、変数のslotはすべて-1とする。
+    module.pythonTreeがある結果はCPython向けソースの静的解析専用である。
+    この場合はStaticTypeとsource束縛を返し、VMのslot・呼出し・機器配置は生成しない。
     """
     target: Literal["esp32", "browser", "cpu"]  # APIの利用可能範囲を決めた実行先。解析器の実装は共通、解析状態は個別に所有する。
     remote: _PythonAnalysisRemote | None = None  # RPC専用解析だけが持つimportと代理変数。通常の実行・転送入口では生成を拒否する。
@@ -556,7 +568,7 @@ def sameType(left: PythonType, right: PythonType) -> bool:
     :param right: 比較・統合する右側の型。
     :return: 同一型ならTrue。intとfloatは異なる型として扱う。
     """
-    return left.kind == right.kind and (left.kind != "object" or left.classId == right.classId)
+    return left.kind == right.kind and (left.kind != "object" or right.kind == "object" and left.classId == right.classId)
 
 
 def numeric(type: PythonType) -> bool:
@@ -662,6 +674,7 @@ class PythonResolver:
         if isinstance(term, App) and term.fncName == ".":
             receiver = self.qualifiedBinding(term.args[0])
             if receiver is not None and receiver.kind == "module":
+                assert isinstance(term.args[1], RefVar), "属性名には名前参照が必要です"
                 name = term.args[1].name
                 binding = receiver.module.exports.get(name)
                 if binding is None:
@@ -740,7 +753,11 @@ class PythonResolver:
             if owner.array is not None:
                 self.arrayOperations[app] = PythonArrayOperation(kind="length", owner=owner)
             return intType
-        element = owner.elementType if owner.container is not None else floatType if owner.array.dtype == "float32" else intType
+        if owner.container is not None:
+            element = owner.elementType
+        else:
+            assert owner.array is not None, "列以外には配列の型情報が必要です"
+            element = floatType if owner.array.dtype == "float32" else intType
         self.requireNumeric(element, app)
         return element
 
@@ -1004,6 +1021,7 @@ class PythonResolver:
                         if statement.name == "__init__" and isinstance(item, App) and item.isAssignmentApp():
                             target = item.args[0]
                             if isinstance(target, App) and target.fncName == "." and isinstance(target.args[0], RefVar) and target.args[0].name == "self":
+                                assert isinstance(target.args[1], RefVar), "属性名には名前参照が必要です"
                                 self.userFields[owner].setdefault(target.args[1].name, target)
                 elif isinstance(statement, TypedDeclarationStatement):
                     if not self.module.isStub:
@@ -1133,6 +1151,7 @@ class PythonResolver:
         receiver = self.qualifiedBinding(target.args[0])
         if receiver is None or receiver.kind != "builtinModule":
             return False
+        assert isinstance(target.args[1], RefVar), "属性名には名前参照が必要です"
         name = target.args[1].name
         definition = next((fn for fn in receiver.definition.functions if fn.name == name), None)
         if definition is None:
@@ -1153,7 +1172,9 @@ class PythonResolver:
         for item in arguments:
             if item.parameter.name == "dtype":
                 value = item.value
-                if isinstance(value, App) and value.fncName == "." and isinstance(value.args[0], RefVar) and self.qualifiedBinding(value.args[0]) is not None and self.qualifiedBinding(value.args[0]).kind == "builtinModule":
+                valueReceiver = self.qualifiedBinding(value.args[0]) if isinstance(value, App) and value.fncName == "." and isinstance(value.args[0], RefVar) else None
+                if isinstance(value, App) and valueReceiver is not None and valueReceiver.kind == "builtinModule":
+                    assert isinstance(value.args[1], RefVar), "属性名には名前参照が必要です"
                     dtypeName = value.args[1].name
                 elif isinstance(value, RefVar) and value.name == "object":
                     dtypeName = "object_"
@@ -1274,16 +1295,18 @@ class PythonResolver:
             return False
         return True
 
-    def compatible(self, actual: PythonType | None, expected: PythonType, node: AbstractSyntaxNode) -> bool:
+    def compatible(self, actual: PythonType | None, expected: PythonType | None, node: AbstractSyntaxNode) -> bool:
         """
         API引数・フィールド代入の型を検査する。暗黙変換はintからfloatだけを許す。
         :param actual: 実際の推論型。未定の場合はNone。
-        :param expected: 要求する型。
+        :param expected: 要求する型。推論途中で未定の場合はNone。
         :param node: 対象の構文木ノード。
         :return: 保留中または適合ならTrue、errorまたは型不一致ならfalse。
         """
-        if actual is None or actual.kind == "error" or expected.kind == "error":
-            return actual is None
+        if actual is None or expected is None:
+            return True
+        if actual.kind == "error" or expected.kind == "error":
+            return False
         if sameType(actual, expected) or actual.kind == "int" and expected.kind == "float" or actual.kind == "none" and expected.kind == "object":
             return True
         if actual.kind == expected.kind == "object":
@@ -1349,6 +1372,7 @@ class PythonResolver:
         owner = self.owner(app.args[0])
         if owner is None:
             return None
+        assert isinstance(app.args[1], RefVar), "属性名には名前参照が必要です"
         member = app.args[1].name
         field = next((field for field in owner.fields if field.name == member), None)
         if field is None:
@@ -1430,6 +1454,7 @@ class PythonResolver:
             owner = self.owner(target.args[0])
             if owner is None:
                 return None
+            assert isinstance(target.args[1], RefVar), "属性名には名前参照が必要です"
             member = target.args[1].name
             if owner.container == "list" and member == "append":
                 if len(args) != 1:
@@ -1535,6 +1560,7 @@ class PythonResolver:
                 continue
             if isinstance(argument, App) and argument.fncName == "@format":
                 type = self.expression(argument.args[0])
+                assert isinstance(argument.args[1], Str), "書式指定には文字列ノードが必要です"
                 format = argument.args[1].text
                 if re.fullmatch(r"[0-9]*(?:\.[0-9]+)?[bcdeEfFgGnosxX%]?", format) is None:
                     self.fail(argument, "未対応の書式指定です")
@@ -1554,6 +1580,7 @@ class PythonResolver:
         """
         operator = app.fncName
         if operator == ".":
+            assert isinstance(app.args[1], RefVar), "属性名には名前参照が必要です"
             binding = self.qualifiedBinding(app)
             if binding is not None:
                 if binding.kind == "variable":
@@ -1594,7 +1621,13 @@ class PythonResolver:
                 return errorType
             if any(type is None for type in types):
                 return None
-            return floatType if operator == "/" or any(type.kind == "float" for type in types) else intType
+            if operator == "/":
+                return floatType
+            for type in types:
+                assert type is not None, "未定の型は直前の判定で処理します"
+                if type.kind == "float":
+                    return floatType
+            return intType
         return self.call(app)
 
     def expression(self, term: Term, text: bool = True) -> PythonType | None:
@@ -1670,10 +1703,12 @@ class PythonResolver:
             elif expected is not None:
                 self.compatible(type, expected, right)
         elif isinstance(target, App) and target.fncName == ".":
-            if self.qualifiedBinding(target.args[0]) is not None and self.qualifiedBinding(target.args[0]).kind == "module":
+            receiver = self.qualifiedBinding(target.args[0])
+            if receiver is not None and receiver.kind == "module":
                 self.fail(target, "他モジュールの大域変数への属性代入は未対応です")
                 return
             owner = self.owner(target.args[0])
+            assert isinstance(target.args[1], RefVar), "属性名には名前参照が必要です"
             member = target.args[1].name
             if owner is not None and member in self.userFields.get(owner, {}):
                 definition = next((field for field in owner.fields if field.name == member), None)
@@ -1797,13 +1832,17 @@ class PythonResolver:
         object配列の合流結果を全変数・式・メンバーと生成情報へ反映し、別名型を除く。
         """
         for term, type in builtins.list(self.types.items()):
-            self.types[term] = self.canonicalType(type)
+            normalized = self.canonicalType(type)
+            assert normalized is not None, "記録済みの式の型は未定になりません"
+            self.types[term] = normalized
         for variable in [*self.globals.values(), *(variable for fn in self.functions.values() for variable in fn.variables.values())]:
             variable.type = self.canonicalType(variable.type)
         for fn in self.functions.values():
             fn.type = self.canonicalType(fn.type)
         for field in (field for owner in self.api.classes for field in owner.fields):
-            field.type = self.canonicalType(field.type)
+            normalized = self.canonicalType(field.type)
+            assert normalized is not None, "宣言済みのフィールドの型は未定になりません"
+            field.type = normalized
 
     def resolve(self) -> PythonAnalysis:
         """
@@ -1849,6 +1888,9 @@ def resolvePython(
     if module.profile != "standard":
         raise ValueError("Formal専用の意味解析は未実装です")
     options = options or PythonAnalysisOptions()
+    if module.pythonTree is not None:
+        from .sourceSemantic import SourceResolver
+        return SourceResolver(module, api, options).resolve()
     available = copy.deepcopy(api)
     if options.target in {"browser", "cpu"}:
         available.classes = []

@@ -44,10 +44,10 @@ class ModuleLoader:
         base = Path(sourcePath).resolve().parent if sourcePath is not None else Path.cwd()
         self.searchPaths = [base, *(Path(path).resolve() for path in options.searchPaths)]
         self.stubPaths = [*(Path(path).resolve() for path in options.stubPaths), Path(__file__).parent / 'stubs']
-        self.modules = {}
-        self.resolvers = []
-        self.containerClasses = {}
-        self.arrayClasses = {}
+        self.modules: dict[str, PythonModule] = {}
+        self.resolvers: list[PythonResolver] = []
+        self.containerClasses: dict[tuple[object, ...], DeviceClass] = {}
+        self.arrayClasses: dict[tuple[str, int], DeviceClass] = {}
 
     def nextClassId(self) -> int:
         """既存APIとimport先のクラスに重複しないIDを返す。

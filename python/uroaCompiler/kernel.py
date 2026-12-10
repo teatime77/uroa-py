@@ -51,11 +51,11 @@ class PythonKernelAnalysis:
 
 def isKernelFunction(fn: Fn) -> bool:
     """
-    isKernelFunctionの処理を宣言する。
+    引数なしのkernelデコレーターを持つ関数かを判定する。
     :param fn: 対象の関数宣言または解析情報。
     :return: 条件を満たすかを示す判定結果。
     """
-    return any(decorator.name == "kernel" for decorator in fn.decorators)
+    return any(isinstance(decorator, RefVar) and decorator.name == "kernel" for decorator in fn.decorators)
 
 
 @dataclass(eq=False, kw_only=True)

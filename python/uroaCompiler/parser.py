@@ -182,10 +182,28 @@ class Parser:
 
     def parseSource(self) -> Module:
         """
-        モジュール直下の文を順に読み、完成した木のparentを設定する。
+        教材の構文を先に読み、範囲外ならCPythonのASTで完全なPython構文を読む。
 
-各ノードに元のcharPosを設定し、parseSource完了時に通常どおりparentを設定する。
+        CPython ASTを持つモジュールはソースの静的解析専用として意味解析へ渡す。
+        各ノードの元のcharPosとparentを設定し、対象ソースは実行しない。
         :return: 入力全体を保持するModule。
+        """
+        source = self.tokens[0].sourceText if self.tokens else None
+        if self.tokenPos == 0 and source is not None:
+            try:
+                return self.parseSubsetSource()
+            except SyntaxError:
+                from .sourceParser import PythonSourceParser
+                result = PythonSourceParser(source, self.profile).parseSource()
+                self.tokenPos = len(self.tokens)
+                return result
+        return self.parseSubsetSource()
+
+    def parseSubsetSource(self) -> Module:
+        """既存教材の構文を従来のクラスへ解析する。
+
+        :return: 既存のVM用解析器にも渡せる構文木。
+        :raises SyntaxError: 従来の構文範囲で解析できない場合。
         """
         statements = []
         self.skipNewLine()

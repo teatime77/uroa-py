@@ -20,6 +20,8 @@ DB・自動証明・業務アプリケーションの開発方針は[Formal開�
 
 本書は将来の作業を記載する。実装時の入出力・形式・制約の正本は、対応するソースの宣言・定義付近のコメントに置く。
 
+Python版フロントエンドは`python/uroaCompiler/`に置く。教材向けの構文範囲を超えるソースは、CPythonの`ast`で読み取り、`sourceParser.py`で位置付き構文木に対応付け、`sourceSemantic.py`で参照解決と型推論を行う。コンパイラ自身が使うデコレーター・継承・複合型注釈・内包表記・例外処理をこの経路で扱う。標準ライブラリの宣言は`stubs/*.pyi`に置き、解析対象をimport・実行しない。この経路の結果は静的解析専用であり、VM用コード生成やコンパイラ自身のVM実行への対応を意味しない。
+
 ## 2. 現在の構成と移行後の分担
 
 現在は、[PythonBlock](../web/diagram/ts/python/python-block.ts)からTypeScriptの解析器・生成器を呼び出し、その結果をブラウザーWorker、ESP32、Colabへ渡している。PC用CLIも同じTypeScriptの解析・生成モジュールを使用する。
