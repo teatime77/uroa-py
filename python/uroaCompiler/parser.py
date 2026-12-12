@@ -186,28 +186,11 @@ class Parser:
 
     def parseSource(self) -> Module:
         """
-        教材の構文を先に読み、範囲外ならCPythonのASTで完全なPython構文を読む。
+        トークン列を直接読み、元位置と親参照を持つ自作構文木を生成する。
 
-        CPython ASTを持つモジュールはソースの静的解析専用として意味解析へ渡す。
-        各ノードの元のcharPosとparentを設定し、対象ソースは実行しない。
+        対応していない構文はその位置で診断する。別の解析器への切替えは行わない。
         :return: 入力全体を保持するModule。
-        """
-        source = self.tokens[0].sourceText if self.tokens else None
-        if self.tokenPos == 0 and source is not None:
-            try:
-                return self.parseSubsetSource()
-            except SyntaxError:
-                from .sourceParser import PythonSourceParser
-                result = PythonSourceParser(source, self.profile).parseSource()
-                self.tokenPos = len(self.tokens)
-                return result
-        return self.parseSubsetSource()
-
-    def parseSubsetSource(self) -> Module:
-        """既存教材の構文を従来のクラスへ解析する。
-
-        :return: 既存のVM用解析器にも渡せる構文木。
-        :raises SyntaxError: 従来の構文範囲で解析できない場合。
+        :raises SyntaxError: 構文が不正、または対応範囲外の場合。
         """
         statements = []
         self.skipNewLine()
@@ -234,8 +217,8 @@ class Parser:
             fn = self.readFn()
             fn.decorators = decorators
             return fn
-        readers = {"class": self.readClass, "if": self.parseIf, "while": self.parseWhile, "for": self.parseFor, "def": self.readFn, "async": self.readFn}
-        if self.current() in readers:
+        readers = {"class": self.readClass, "if": self.parseIf, "while": self.parseWhile, "for": self.parseFor, "def": self.readFn, "async": self.readFn, "try": self.parseTry}
+        if self.token().typeTkn == TokenType.reservedWord and self.current() in readers:
             return readers[self.current()]()
         statement = self.readSimpleStatement()
         if not self.isLineEnd():
@@ -252,19 +235,37 @@ global-scope.tsでsemantic.tsが検査し、bytecode.tsはその解析結果を�
         :return: 元位置付きの単純文の構文木。
         """
         position = self.token().charPos
-        if self.match("global"):
+        if self.isToken("global") or self.isToken("nonlocal"):
+            keyword = self.readText()
             names = []
             while True:
                 namePosition = self.token().charPos
                 names.append(self.at(Variable(self.readName()), namePosition))
                 if not self.match(","):
                     break
-            return self.at(GlobalStatement(names), position)
+            if keyword == "global":
+                return self.at(GlobalStatement(names), position)
+            statement = self.at(Statement(keyword), position)
+            statement.terms = [self.at(RefVar(name.name), name.charPos) for name in names]
+            return statement
         if self.match("return"):
             if self.functionDepth == 0:
                 self.fail("returnは関数内でのみ使えます")
-            value = None if self.isLineEnd() else self.LogicalExpression()
+            value = None if self.isLineEnd() else self.readExpressionList()
             return self.at(ReturnStatement(value), position)
+        if self.isToken("raise") or self.isToken("assert") or self.isToken("del"):
+            keyword = self.readText()
+            statement = self.at(Statement(keyword), position)
+            if keyword == "raise":
+                if not self.isLineEnd():
+                    statement.terms.append(self.LogicalExpression())
+                if self.match("from"):
+                    statement.terms.append(self.LogicalExpression())
+            else:
+                statement.terms.append(self.LogicalExpression() if keyword == "assert" else self.readExpressionList())
+                if keyword == "assert" and self.match(","):
+                    statement.terms.append(self.LogicalExpression())
+            return statement
         for keyword in ("pass", "break", "continue"):
             if self.match(keyword):
                 if keyword != "pass" and self.loopDepth == 0:
@@ -277,7 +278,14 @@ global-scope.tsでsemantic.tsが検査し、bytecode.tsはその解析結果を�
         following = self.tokens[self.tokenPos + 1] if self.tokenPos + 1 < len(self.tokens) else None
         if self.token().typeTkn == TokenType.identifier and self.tokenIs(following, ":"):
             return self.readTypedDeclaration()
-        return self.at(CallStatement(self.parseAssignment()), position)
+        expression = self.readExpressionList()
+        if self.match(":"):
+            annotation = self.readAnnotation()
+            value = self.readExpressionList() if self.match("=") else None
+            statement = self.at(TypedDeclarationStatement("", annotation, value), position)
+            statement.target = expression
+            return statement
+        return self.at(CallStatement(self.parseAssignment(expression)), position)
 
     def readTypedDeclaration(self) -> TypedDeclarationStatement:
         """
@@ -288,7 +296,7 @@ global-scope.tsでsemantic.tsが検査し、bytecode.tsはその解析結果を�
         name = self.readName()
         self.nextToken(":")
         annotation = self.readAnnotation()
-        value = self.LogicalExpression() if self.match("=") else None
+        value = self.readExpressionList() if self.match("=") else None
         return self.at(TypedDeclarationStatement(name, annotation, value), position)
 
     def parseBlock(self) -> BlockStatement:
@@ -348,7 +356,12 @@ global-scope.tsでsemantic.tsが検査し、bytecode.tsはその解析結果を�
         position = self.token().charPos
         self.nextToken("while")
         condition = self.LogicalExpression()
-        return self.at(WhileStatement(condition, self.readLoopBlock()), position)
+        statement = self.at(WhileStatement(condition, self.readLoopBlock()), position)
+        if self.match("else"):
+            clause = self.at(Statement("else"), self.token().charPos)
+            clause.blocks.append(self.parseBlock())
+            statement.clauses.append(clause)
+        return statement
 
     def parseFor(self) -> ForStatement:
         """
@@ -358,14 +371,51 @@ global-scope.tsでsemantic.tsが検査し、bytecode.tsはその解析結果を�
         position = self.token().charPos
         self.nextToken("for")
         targetPosition = self.token().charPos
-        target = self.at(Variable(self.readName()), targetPosition)
+        target = self.readTargets()
+        if isinstance(target, RefVar):
+            target = self.at(Variable(target.name), targetPosition)
         self.nextToken("in")
         sequence = self.LogicalExpression()
-        return self.at(ForStatement(target, sequence, self.readLoopBlock()), position)
+        statement = self.at(ForStatement(target, sequence, self.readLoopBlock()), position)
+        if self.match("else"):
+            clause = self.at(Statement("else"), self.token().charPos)
+            clause.blocks.append(self.parseBlock())
+            statement.clauses.append(clause)
+        return statement
+
+    def parseTry(self) -> Statement:
+        """try本体とexcept・else・finallyを元の順序で保持する。
+
+        :return: 本体と後続節を持つ文。
+        """
+        statement = self.at(Statement("try"), self.token().charPos)
+        self.nextToken("try")
+        statement.blocks.append(self.parseBlock())
+        while self.isToken("except"):
+            clause = self.at(Statement(self.readText()), self.token().charPos)
+            if not self.isToken(":"):
+                clause.terms.append(self.LogicalExpression())
+            if self.match("as"):
+                clause.bindingName = self.readName()
+            clause.blocks.append(self.parseBlock())
+            statement.clauses.append(clause)
+        if self.match("else"):
+            if not statement.clauses:
+                self.fail("tryのelseにはexceptが必要です")
+            clause = self.at(Statement("else"), self.token().charPos)
+            clause.blocks.append(self.parseBlock())
+            statement.clauses.append(clause)
+        if self.match("finally"):
+            clause = self.at(Statement("finally"), self.token().charPos)
+            clause.blocks.append(self.parseBlock())
+            statement.clauses.append(clause)
+        if not statement.clauses:
+            self.fail("tryにはexceptまたはfinallyが必要です")
+        return statement
 
     def readClass(self) -> ClassDefinition:
         """
-        クラス名と本体を読む。Remote指定だけを保持し、通常の継承・入れ子は拒否する。
+        クラス名・基底クラス・本体を読み、Remote指定を区別して保持する。
         :return: クラス名・本体・元位置を保持したクラス宣言。
         """
         if self.functionDepth or self.classDepth:
@@ -374,17 +424,24 @@ global-scope.tsでsemantic.tsが検査し、bytecode.tsはその解析結果を�
         self.nextToken("class")
         name = self.readName()
         remote = False
+        bases = []
         if self.match("(") and not self.match(")"):
-            if not self.match("Remote"):
-                self.fail("継承はRemote指定だけに対応しています")
+            while True:
+                base = self.readAnnotation()
+                if base.name == "Remote":
+                    remote = True
+                else:
+                    bases.append(base)
+                if not self.match(",") or self.isToken(")"):
+                    break
             self.nextToken(")")
-            remote = True
         previousLoopDepth = self.loopDepth
         self.loopDepth = 0
         self.classDepth += 1
         try:
             definition = self.at(ClassDefinition(name, self.parseBlock()), position)
             definition.remote = remote
+            definition.baseClasses = bases
             return definition
         finally:
             self.classDepth -= 1
@@ -395,8 +452,6 @@ global-scope.tsでsemantic.tsが検査し、bytecode.tsはその解析結果を�
         関数名・仮引数・注釈・本体を読む。asyncは宣言へ保持し、Remote限定の検査は意味解析で行う。
         :return: Fnとして得られた結果。
         """
-        if self.functionDepth:
-            self.fail("入れ子の関数定義は未対応です")
         position = self.token().charPos
         asynchronous = self.match("async")
         self.nextToken("def")
@@ -408,20 +463,26 @@ global-scope.tsでsemantic.tsが検査し、bytecode.tsはその解析結果を�
         while not self.isToken(")"):
             if self.match("*"):
                 keywordOnly = True
-                self.nextToken(",")
-                continue
+                if self.match(","):
+                    continue
+                kind = "vararg"
+            elif self.match("**"):
+                kind = "kwarg"
+                keywordOnly = True
+            else:
+                kind = "keywordOnly" if keywordOnly else "positional"
             argumentPosition = self.token().charPos
             argument = self.readName()
             if any(arg.name == argument for arg in args):
                 self.fail("仮引数が重複しています: " + argument)
             parameter = self.at(Variable(argument), argumentPosition)
-            parameter.parameterKind = "keywordOnly" if keywordOnly else "positional"
+            parameter.parameterKind = kind
             if self.match(":"):
                 parameter.annotation = self.readAnnotation()
             if self.match("="):
                 parameter.defaultValue = self.LogicalExpression()
                 optionalSeen = True
-            elif optionalSeen and not keywordOnly:
+            elif optionalSeen and not keywordOnly and kind == "positional":
                 self.fail("既定値付き引数の後に必須の位置引数は置けません")
             args.append(parameter)
             if not self.match(","):
@@ -440,18 +501,31 @@ global-scope.tsでsemantic.tsが検査し、bytecode.tsはその解析結果を�
             self.functionDepth -= 1
             self.loopDepth = previousLoopDepth
 
-    def readAnnotation(self) -> TypeExpression:
+    def readAnnotation(self, literalValues: bool = False) -> TypeExpression:
         """
-        型名・型引数・ドットで連なる名前・Union注釈を読む。値の添字Appは作らない。
-standardは従来の単純名だけを受理する。未知の型名と引数個数は意味解析で診断する。
+        型名・文字列・Callableの仮引数一覧・Union注釈を読む。
+        未知の型名と引数個数は意味解析で診断する。
+        :param literalValues: Literalの引数として文字列の引用符を保持するかを示す。
         :return: 単純名または入れ子の型引数を保持する型注釈。
         """
         position = self.token().charPos
-        name = self.readText() if self.isToken("None") else self.readModuleName()
+        if self.match("["):
+            arguments = []
+            while not self.isToken("]"):
+                arguments.append(self.readAnnotation())
+                if not self.match(","):
+                    break
+            self.nextToken("]")
+            return self.at(TypeExpression("", arguments), position)
+        if self.token().typeTkn in {TokenType.String, TokenType.Number} or self.current() in {"None", "...", "True", "False"}:
+            name = self.token().rawText if literalValues and self.token().typeTkn == TokenType.String else self.current()
+            self.next()
+        else:
+            name = self.readModuleName()
         arguments = []
         if self.match("["):
-            while True:
-                arguments.append(self.readAnnotation())
+            while not self.isToken("]"):
+                arguments.append(self.readAnnotation(name.split(".")[-1] == "Literal"))
                 if not self.match(","):
                     break
             self.nextToken("]")
@@ -494,18 +568,82 @@ standardは従来の単純名だけを受理する。未知の型名と引数個
             self.nextToken(")")
         return statement
 
-    def parseAssignment(self) -> Term:
+    def parseAssignment(self, left: Term | None = None) -> Term:
         """
         左辺の変数・属性・添字を検査し、単純代入または複合代入の式を読む。
+        :param left: 読取り済みの左辺。省略時はここで読む。
         :return: Termとして得られた結果。
         """
-        left = self.LogicalExpression()
-        if not isAssignmentToken(self.current()):
+        if left is None:
+            left = self.readExpressionList()
+        if self.token().typeTkn != TokenType.symbol or not isAssignmentToken(self.current()):
             return left
         operator = self.readText()
-        if not (isinstance(left, RefVar) and left.name not in {"True", "False", "None"} or isinstance(left, App) and left.fncName() in {".", indexOpr}):
+        if not self.isAssignmentTarget(left):
             self.fail("代入先には変数・属性・添字が必要です")
-        return self.application(operator, [left, self.LogicalExpression()], left.charPos)
+        right = self.readExpressionList()
+        if operator == "=" and self.isToken("="):
+            right = self.parseAssignment(right)
+        return self.application(operator, [left, right], left.charPos)
+
+    def isAssignmentTarget(self, term: Term) -> bool:
+        """アンパックを含む代入先の構造を調べる。
+
+        :param term: 調べる左辺。
+        :return: 変数・属性・添字またはそれらの一覧ならTrue。
+        """
+        if isinstance(term, RefVar):
+            return term.name not in {"True", "False", "None", "Ellipsis"}
+        if isinstance(term, App):
+            if term.fncName() in {".", indexOpr}:
+                return True
+            if term.fncName() in {",", "[]", "*"}:
+                return bool(term.args) and all(self.isAssignmentTarget(item) for item in term.args)
+        return False
+
+    def readTargets(self) -> Term:
+        """for文のinより前にある束縛先を読む。
+
+        :return: 単一の名前またはアンパックする式。
+        """
+        terms = []
+        while True:
+            position = self.token().charPos
+            if self.match("*"):
+                terms.append(self.application("*", [self.PrimaryExpression()], position))
+            else:
+                terms.append(self.PrimaryExpression())
+            if not self.match(",") or self.isToken("in"):
+                break
+        target = terms[0] if len(terms) == 1 else self.application(",", terms, terms[0].charPos)
+        if not self.isAssignmentTarget(target):
+            self.fail("forの束縛先が不正です")
+        return target
+
+    def readExpressionList(self) -> Term:
+        """括弧で囲まれていないタプルを含めて式を読む。
+
+        :return: 単一の式またはタプル。
+        """
+        first = self.readItem()
+        if not self.match(","):
+            return first
+        terms = [first]
+        while not self.isLineEnd() and self.current() not in {"=", ")", "]", "}", ":"}:
+            terms.append(self.readItem())
+            if not self.match(","):
+                break
+        return self.application(",", terms, first.charPos)
+
+    def readItem(self) -> Term:
+        """要素・引数の先頭にあるアンパックを区別して読む。
+
+        :return: 通常の式またはアンパックのApp。
+        """
+        if self.isToken("*") or self.isToken("**"):
+            position = self.token().charPos
+            return self.application(self.readText(), [self.LogicalExpression()], position)
+        return self.LogicalExpression()
 
     def readComma(self, start: str, end: str) -> builtins.list[Term]:
         """
@@ -544,9 +682,9 @@ standardは従来の単純名だけを受理する。未知の型名と引数個
                 args.append(self.at(KeywordArgument(name, self.LogicalExpression()), position))
                 keywordSeen = True
             else:
-                if keywordSeen:
+                if keywordSeen and not self.isToken("*") and not self.isToken("**"):
                     self.fail("キーワード引数の後に位置引数は置けません")
-                value = self.LogicalExpression()
+                value = self.readItem()
                 args.append(self.readGenerator(value) if self.isToken("for") else value)
             if not self.match(","):
                 break
@@ -555,15 +693,82 @@ standardは従来の単純名だけを受理する。未知の型名と引数個
 
     def readGenerator(self, value: Term) -> App:
         """
-        単一のforを持つ生成式を保持する。数式解析のsum専用で、通常VMでは実行しない。
+        生成式の値・束縛先・反復対象と、後続のfor・ifを保持する。
         :param value: 対象の値または式。
         :return: 値の式・束縛名・反復対象を保持する生成式のApp。
         """
         self.nextToken("for")
-        position = self.token().charPos
-        target = self.at(RefVar(self.readName()), position)
+        target = self.readTargets()
         self.nextToken("in")
-        return self.application("<generator>", [value, target, self.LogicalExpression()], value.charPos)
+        terms = [value, target, self.OrExpression()]
+        while self.isToken("if") or self.isToken("for"):
+            position = self.token().charPos
+            if self.match("if"):
+                terms.append(self.application("<filter>", [self.OrExpression()], position))
+            else:
+                self.nextToken("for")
+                target = self.readTargets()
+                self.nextToken("in")
+                terms.append(self.application("<for>", [target, self.OrExpression()], position))
+        return self.application("<generator>", terms, value.charPos)
+
+    def readCollection(self, start: str, end: str) -> App:
+        """リスト・辞書・集合と、それらの内包表記を読む。
+
+        :param start: 開始記号。
+        :param end: 終了記号。
+        :return: 要素と生成式を保持するApp。
+        """
+        position = self.token().charPos
+        self.nextToken(start)
+        kind = "[]" if start == "[" else "{}"
+        terms = []
+        while not self.isToken(end):
+            value = self.readItem()
+            if start == "{":
+                if self.match(":"):
+                    value = self.application(":", [value, self.LogicalExpression()], value.charPos)
+                    if kind == "<set>":
+                        self.fail("辞書の要素と集合の要素は混在できません")
+                elif not isinstance(value, App) or value.fncName() != "**":
+                    if terms and kind == "{}":
+                        self.fail("辞書の要素にはキーと値が必要です")
+                    kind = "<set>"
+            if self.isToken("for"):
+                if terms:
+                    self.fail("内包表記には一つの要素式を指定してください")
+                terms.append(self.readGenerator(value))
+                break
+            terms.append(value)
+            if not self.match(","):
+                break
+        self.nextToken(end)
+        return self.application(kind, terms, position)
+
+    def readSubscript(self) -> builtins.list[Term]:
+        """添字とlower:upper:step形式のスライスを読む。
+
+        :return: 宣言順の添字またはスライス。
+        """
+        self.nextToken("[")
+        indices = []
+        while not self.isToken("]"):
+            position = self.token().charPos
+            lower = None if self.isToken(":") else self.LogicalExpression()
+            if self.match(":"):
+                upper = None if self.current() in {":", ",", "]"} else self.LogicalExpression()
+                step = None
+                if self.match(":"):
+                    step = None if self.current() in {",", "]"} else self.LogicalExpression()
+                empty = self.at(RefVar("None"), position)
+                lower = self.application("<slice>", [lower or empty, upper or self.at(RefVar("None"), position), step or self.at(RefVar("None"), position)], position)
+            indices.append(lower)
+            if not self.match(","):
+                break
+        self.nextToken("]")
+        if not indices:
+            self.fail("添字を指定してください")
+        return indices
 
     def readFString(self) -> App:
         """
@@ -609,18 +814,20 @@ standardは従来の単純名だけを受理する。未知の型名と引数個
         elif self.match("..."):
             term = self.at(RefVar("Ellipsis"), position)
         elif self.isToken("["):
-            term = self.application("[]", self.readComma("[", "]"), position)
+            term = self.readCollection("[", "]")
+        elif self.isToken("{"):
+            term = self.readCollection("{", "}")
         elif self.match("("):
             if self.match(")"):
                 term = self.application(",", [], position)
             else:
-                first = self.LogicalExpression()
+                first = self.readItem()
                 if self.isToken("for"):
                     term = self.readGenerator(first)
                 elif self.match(","):
                     items = [first]
                     while not self.isToken(")"):
-                        items.append(self.LogicalExpression())
+                        items.append(self.readItem())
                         if not self.match(","):
                             break
                     term = self.application(",", items, position)
@@ -634,9 +841,7 @@ standardは従来の単純名だけを受理する。未知の型名と引数個
                 args = self.readCallArguments()
                 term = self.at(App(term, args), position) if isinstance(term, RefVar) else self.application("()", [term, *args], position)
             elif self.isToken("["):
-                indices = self.readComma("[", "]")
-                if not indices:
-                    self.fail("添字を指定してください")
+                indices = self.readSubscript()
                 term = self.application(indexOpr, [term, *indices], position)
             elif self.match("."):
                 memberPosition = self.token().charPos
@@ -658,7 +863,7 @@ standardは従来の単純名だけを受理する。未知の型名と引数個
         単項の正負・ビット反転を再帰的に読み取る。
         :return: Termとして得られた結果。
         """
-        if self.current() in {"+", "-", "~"}:
+        if self.token().typeTkn == TokenType.symbol and self.current() in {"+", "-", "~"}:
             position = self.token().charPos
             operator = self.readText()
             return self.application(operator, [self.UnaryExpression()], position)
@@ -672,7 +877,7 @@ standardは従来の単純名だけを受理する。未知の型名と引数個
         :return: Termとして得られた結果。
         """
         left = operand()
-        while self.current() in operators:
+        while self.token().typeTkn in {TokenType.symbol, TokenType.reservedWord} and self.current() in operators:
             operator = self.readText()
             left = self.application(operator, [left, operand()], left.charPos)
         return left
@@ -727,7 +932,7 @@ standardは従来の単純名だけを受理する。未知の型名と引数個
         terms = [self.ArithmeticExpression()]
         operators = []
         while True:
-            if self.current() in {"==", "!=", "<", ">", "<=", ">=", "in", "is"}:
+            if self.token().typeTkn in {TokenType.symbol, TokenType.reservedWord} and self.current() in {"==", "!=", "<", ">", "<=", ">=", "in", "is"}:
                 operator = self.readText()
                 if operator == "is" and self.match("not"):
                     operator = "is not"
@@ -769,10 +974,28 @@ standardは従来の単純名だけを受理する。未知の型名と引数個
 
     def LogicalExpression(self) -> Term:
         """
-        この構文解析器が対応する最も外側の論理式を読む。
+        lambdaと条件式を含む最も外側の式を読む。
         :return: Termとして得られた結果。
         """
-        return self.OrExpression()
+        position = self.token().charPos
+        if self.match("lambda"):
+            parameters = []
+            while not self.isToken(":"):
+                parameterPosition = self.token().charPos
+                parameter = self.at(RefVar(self.readName()), parameterPosition)
+                if self.match("="):
+                    parameter = self.at(KeywordArgument(parameter.name, self.LogicalExpression()), parameter.charPos)
+                parameters.append(parameter)
+                if not self.match(","):
+                    break
+            self.nextToken(":")
+            return self.application("<lambda>", [self.application(",", parameters, position), self.LogicalExpression()], position)
+        value = self.OrExpression()
+        if self.match("if"):
+            condition = self.OrExpression()
+            self.nextToken("else")
+            value = self.application("<conditional>", [value, condition, self.LogicalExpression()], position)
+        return value
 
 
 def parsePython(text: str, options: PythonParseOptions | None = None) -> Module:

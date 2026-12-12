@@ -7,7 +7,6 @@ import元・相対指定・仮引数の既定値は未評価の構文情報と�
 from __future__ import annotations
 
 import builtins
-import ast
 from pathlib import Path
 from typing import Literal, TypeAlias
 
@@ -71,14 +70,12 @@ class AbstractSyntaxNode:
     charPos: int  # 元のPythonソース内のUTF-16位置。
     parent: AbstractSyntaxNode | None  # 構文木の親ノード。setParent()が全体の構築後に設定する。
     _str: str | None  # このノードを単独でソース化した結果のキャッシュ。親の括弧や字下げは含めない。
-    pythonNode: ast.AST | None  # CPythonで読み取った元の構文。手動構築時はNone。
 
     def __init__(self) -> None:
         """元位置・親参照・ソース表現のキャッシュを初期化する。"""
         self.charPos = 0
         self.parent = None
         self._str = None
-        self.pythonNode = None
 
     def toString(self) -> str:
         """
@@ -159,6 +156,8 @@ class TypeExpression(AbstractSyntaxNode):
         単純名またはName[T1, T2]を生成し、値の添字式へは変換しない。
         :return: 必要な括弧・字下げを含むPythonソース表現。
         """
+        if self.name == "":
+            return "[" + ", ".join(item.toString() for item in self.typeArguments) + "]"
         return self.name + ("[" + ", ".join(item.toString() for item in self.typeArguments) + "]" if self.typeArguments else "")
 
 
@@ -322,13 +321,15 @@ class App(Term):
         name = self.fncName()
         if isAssignmentToken(name):
             return 0
+        if name in {"<conditional>", "<lambda>"}:
+            return 1
         if name == "not":
             return 3
         if name == "<compare>":
             return 4
         if len(self.args) == 1 and name in {"+", "-", "~"}:
             return 11
-        if name in {"[]", ","}:
+        if name in {"[]", ",", "{}", "<set>"}:
             return 14
         return binaryPrecedence.get(name, 13)
 
@@ -339,14 +340,39 @@ class App(Term):
         """
         name = self.fncName()
         args = self.args
-        if name == "[]":
-            return "[" + ", ".join(arg.toString() for arg in args) + "]"
+        if name in {"[]", "{}", "<set>"}:
+            opening = "[" if name == "[]" else "{"
+            closing = "]" if name == "[]" else "}"
+            if len(args) == 1 and isinstance(args[0], App) and args[0].fncName() == "<generator>":
+                contents = args[0].toString()[1:-1]
+            else:
+                contents = ", ".join(arg.toString() for arg in args)
+            return opening + contents + closing
+        if name == ":":
+            return args[0].toString() + ": " + args[1].toString()
+        if name == "<slice>":
+            parts = ["" if isinstance(arg, RefVar) and arg.name == "None" else arg.toString() for arg in args]
+            return ":".join(parts[:2] if parts[2] == "" else parts)
+        if name == "<conditional>":
+            return formatOperand(args[0], 2) + " if " + args[1].toString() + " else " + args[2].toString()
+        if name == "<lambda>":
+            assert isinstance(args[0], App), "lambdaの仮引数は一覧で保持します"
+            return "lambda " + ", ".join(arg.toString() for arg in args[0].args) + ": " + args[1].toString()
+        if len(args) == 1 and name in {"*", "**"}:
+            return name + formatOperand(args[0], 2)
         if name == ",":
             return "(" + ", ".join(arg.toString() for arg in args) + ("," if len(args) == 1 else "") + ")"
         if name == "()":
             return formatOperand(args[0], 13) + "(" + ", ".join(arg.toString() for arg in args[1:]) + ")"
         if name == "<generator>":
-            return "(" + args[0].toString() + " for " + args[1].toString() + " in " + args[2].toString() + ")"
+            text = args[0].toString() + " for " + args[1].toString() + " in " + args[2].toString()
+            for clause in args[3:]:
+                assert isinstance(clause, App), "生成式の後続節はAppで保持します"
+                if clause.fncName() == "<filter>":
+                    text += " if " + clause.args[0].toString()
+                else:
+                    text += " for " + clause.args[0].toString() + " in " + clause.args[1].toString()
+            return "(" + text + ")"
         if name == ".":
             base = "(" + args[0].toString() + ")" if isinstance(args[0], ConstNum) else formatOperand(args[0], 13)
             return base + "." + args[1].toString()
@@ -389,13 +415,13 @@ class App(Term):
 
 
 class Statement(AbstractSyntaxNode):
-    """文の基底。単独のpass・break・continueとimport文はこのクラスで表す。"""
+    """文の基底。import・例外処理等の式・本体・後続節も保持する。"""
     moduleName: str | None  # from/import文が参照するモジュール名。通常の文では未指定。
     imports: builtins.list[_StatementImportsItem]  # importする対象名と任意の別名を保持する一覧。
     importLevel: int  # 相対importの先頭のドット数。絶対importは0。
-    keyword: Literal["", "pass", "break", "continue", "import"]  # pass・break・continue・import等の文の種類。
+    keyword: str  # 文の種類。
 
-    def __init__(self, keyword: Literal["", "pass", "break", "continue", "import"] = "") -> None:
+    def __init__(self, keyword: str = "") -> None:
         """
         Statementの値と親参照を初期化する。
         :param keyword: 文を区別するキーワード。
@@ -405,6 +431,17 @@ class Statement(AbstractSyntaxNode):
         self.moduleName = None
         self.imports = []
         self.importLevel = 0
+        self.terms: builtins.list[Term] = []
+        self.blocks: builtins.list[BlockStatement] = []
+        self.clauses: builtins.list[Statement] = []
+        self.bindingName: str | None = None
+
+    def children(self) -> builtins.list[AbstractSyntaxNode]:
+        """文が保持する式・本体・後続節を返す。
+
+        :return: 元の順序に対応する子ノード。
+        """
+        return [*self.terms, *self.blocks, *self.clauses]
 
     def isAssignmentCall(self) -> bool:
         """
@@ -419,7 +456,17 @@ class Statement(AbstractSyntaxNode):
         :return: 必要な括弧・字下げを含むPythonソース表現。
         """
         if self.keyword != "import":
-            return self.keyword
+            text = self.keyword
+            if self.terms:
+                separator = " from " if self.keyword == "raise" else ", "
+                text += " " + separator.join(term.toString() for term in self.terms)
+            if self.bindingName is not None:
+                text += " as " + self.bindingName
+            if self.blocks:
+                text += ":\n" + formatSuite(self.blocks[0])
+            for clause in self.clauses:
+                text += "\n" + clause.toString()
+            return text
         names = ", ".join(item.name + (" as " + item.alias if item.alias else "") for item in self.imports)
         prefix = "from " + "." * self.importLevel + (self.moduleName or "") + " " if self.moduleName is not None or self.importLevel else ""
         return prefix + "import " + names
@@ -442,20 +489,22 @@ class TypedDeclarationStatement(Statement):
         self.name = name
         self.annotation = annotation
         self.value = value
+        self.target: Term | None = None
 
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
         型注釈と任意の初期値を、元の順に返す。
         :return: 構文上の順序に並べた直接の子ノード一覧。
         """
-        return [self.annotation] + ([self.value] if self.value is not None else [])
+        return ([self.target] if self.target is not None else []) + [self.annotation] + ([self.value] if self.value is not None else [])
 
     def toString(self) -> str:
         """
         型引数と初期値の有無を保って宣言を再生成する。
         :return: 必要な括弧・字下げを含むPythonソース表現。
         """
-        return self.name + ": " + self.annotation.toString() + (" = " + self.value.toString() if self.value is not None else "")
+        name = self.target.toString() if self.target is not None else self.name
+        return name + ": " + self.annotation.toString() + (" = " + self.value.toString() if self.value is not None else "")
 
 
 class CallStatement(Statement):
@@ -633,14 +682,17 @@ class WhileStatement(Statement):
         このノードが直接所有する子ノードを構文上の順序で返す。
         :return: 構文上の順序に並べた直接の子ノード一覧。
         """
-        return [self.condition, self.block]
+        return [self.condition, self.block, *self.clauses]
 
     def toString(self) -> str:
         """
         この構文木をPythonのソース表現へ変換し、必要な括弧・字下げを補う。
         :return: 必要な括弧・字下げを含むPythonソース表現。
         """
-        return "while " + self.condition.toString() + ":\n" + formatSuite(self.block)
+        text = "while " + self.condition.toString() + ":\n" + formatSuite(self.block)
+        for clause in self.clauses:
+            text += "\n" + clause.toString()
+        return text
 
 
 class Variable(AbstractSyntaxNode):
@@ -673,16 +725,17 @@ class Variable(AbstractSyntaxNode):
         この構文木をPythonのソース表現へ変換し、必要な括弧・字下げを補う。
         :return: 必要な括弧・字下げを含むPythonソース表現。
         """
-        return self.name + (": " + self.annotation.toString() if self.annotation is not None else "") + (" = " + self.defaultValue.toString() if self.defaultValue is not None else "")
+        prefix = "*" if self.parameterKind == "vararg" else "**" if self.parameterKind == "kwarg" else ""
+        return prefix + self.name + (": " + self.annotation.toString() if self.annotation is not None else "") + (" = " + self.defaultValue.toString() if self.defaultValue is not None else "")
 
 
 class ForStatement(Statement):
     """Pythonのfor ... in ...。listにはrange等の呼出しも保持できる。"""
-    initializer: Variable  # for文で反復値を代入する変数名。
+    initializer: Variable | Term  # 制御変数またはアンパックする対象。
     list: Term  # for文が反復する対象の式。
     block: BlockStatement  # このスコープまたは制御文が所有する本体の文列。
 
-    def __init__(self, initializer: Variable, list: Term, block: BlockStatement) -> None:
+    def __init__(self, initializer: Variable | Term, list: Term, block: BlockStatement) -> None:
         """
         ForStatementの値と親参照を初期化する。
         :param initializer: for文の制御変数。
@@ -699,14 +752,18 @@ class ForStatement(Statement):
         このノードが直接所有する子ノードを構文上の順序で返す。
         :return: 構文上の順序に並べた直接の子ノード一覧。
         """
-        return [self.initializer, self.list, self.block]
+        return [self.initializer, self.list, self.block, *self.clauses]
 
     def toString(self) -> str:
         """
         この構文木をPythonのソース表現へ変換し、必要な括弧・字下げを補う。
         :return: 必要な括弧・字下げを含むPythonソース表現。
         """
-        return "for " + self.initializer.name + " in " + self.list.toString() + ":\n" + formatSuite(self.block)
+        name = self.initializer.name if isinstance(self.initializer, Variable) else self.initializer.toString()
+        text = "for " + name + " in " + self.list.toString() + ":\n" + formatSuite(self.block)
+        for clause in self.clauses:
+            text += "\n" + clause.toString()
+        return text
 
 
 class Fn(Statement):
@@ -747,7 +804,7 @@ class Fn(Statement):
         """
         args = []
         for argument in self.args:
-            if argument.parameterKind == "keywordOnly" and "*" not in args:
+            if argument.parameterKind == "keywordOnly" and not any(arg.startswith("*") for arg in args):
                 args.append("*")
             args.append(argument.toString())
         result = " -> " + self.returnAnnotation.toString() if self.returnAnnotation is not None else ""
@@ -757,8 +814,7 @@ class Fn(Statement):
 
 class ClassDefinition(Statement):
     """ユーザークラスの宣言。機器APIのクラスとは異なり、元ソースのメソッド本体を保持する。"""
-    remote: bool  # Remoteを公開対象の印として保持する。通常の継承はCPython ASTの解析経路で扱う。
-    baseClasses: builtins.list[TypeExpression]  # 宣言された基底クラスと型引数。
+    remote: bool  # Remoteを公開対象の印として保持する。
     name: str  # 宣言されたクラス名。
     block: BlockStatement  # メソッド等をソース順に保持するクラス本体。
 
@@ -772,21 +828,24 @@ class ClassDefinition(Statement):
         self.name = name
         self.block = block
         self.remote = False
-        self.baseClasses = []
+        self.baseClasses: builtins.list[TypeExpression] = []
 
     def children(self) -> builtins.list[AbstractSyntaxNode]:
         """
-        メソッド・クラス本体の親子関係と元位置を保持する。
+        基底クラスと本体の親子関係を保持する。
         :return: 構文上の順序に並べた直接の子ノード一覧。
         """
-        return [self.block]
+        return [*self.baseClasses, self.block]
 
     def toString(self) -> str:
         """
         クラス本体を1段字下げして再文字列化する。
         :return: 必要な括弧・字下げを含むPythonソース表現。
         """
-        return "class " + self.name + ("(Remote)" if self.remote else "") + ":\n" + formatSuite(self.block)
+        bases = ", ".join(base.toString() for base in self.baseClasses)
+        if self.remote:
+            bases = "Remote" + (", " + bases if bases else "")
+        return "class " + self.name + ("(" + bases + ")" if bases else "") + ":\n" + formatSuite(self.block)
 
 
 class Domain(AbstractSyntaxNode):
@@ -828,8 +887,6 @@ class Module(Domain):
     source: str | None  # charPosに対応する元のPythonソース。parsePythonで設定する。
     sourcePath: Path | None  # 相対importの基準と診断に使う元ファイル。
     isStub: bool  # .pyiの宣言専用モジュールかを示す。コードを実行しない。
-    pythonTree: ast.Module | None  # 完全なPython構文の意味解析に使うAST。
-    pythonNodes: dict[ast.AST, AbstractSyntaxNode]  # 元のASTから既存構文木への対応。
     profile: PythonLanguageProfile  # 構文を読み取る言語プロファイル。
 
     def __init__(self, block: BlockStatement, profile: PythonLanguageProfile = "standard") -> None:
@@ -843,5 +900,3 @@ class Module(Domain):
         self.source = None
         self.sourcePath = None
         self.isStub = False
-        self.pythonTree = None
-        self.pythonNodes = {}

@@ -22,7 +22,7 @@ DB・自動証明・業務アプリケーションの開発方針は[Formal開�
 
 現在の作業範囲は字句解析・構文解析・変数参照の解決・型推論までとする。実装の単純さを最優先し、TypeScript版の直接的な移植を基本とする。コード生成器の移植、コンパイラ自身のVM実行、形式検証への対応はこの作業に含めない。`keyword`・`re`・`json`・`enum`・`pathlib`の置換は後回しにする。
 
-Python版フロントエンドは`python/uroaCompiler/`に置く。教材向けの構文範囲を超えるソースは、CPythonの`ast`で読み取り、`sourceParser.py`で位置付き構文木に対応付け、`sourceSemantic.py`で参照解決と型推論を行う。コンパイラ自身が使うデコレーター・継承・複合型注釈・内包表記・例外処理をこの経路で扱う。標準ライブラリの宣言は`stubs/*.pyi`に置き、解析対象をimport・実行しない。この経路の結果は静的解析専用であり、VM用コード生成やコンパイラ自身のVM実行への対応を意味しない。
+Python版フロントエンドは`python/uroaCompiler/`に置く。`lex.py`が生成したトークン列を`parser.py`で読み、`syntax.py`の構文木を直接生成する。参照解決と型推論は`semantic.py`に一本化する。CPythonの構文解析器へ切り替える経路は設けず、自作パーサーが未対応の構文は位置付きの構文エラーとして返す。標準ライブラリの宣言は`stubs/*.pyi`に置き、解析対象をimport・実行しない。
 
 ## 2. 現在の構成と移行後の分担
 
@@ -120,7 +120,7 @@ CalcBlock・CompareBlockが使う数式解析器は`web/shared/parser/`にあり
 
 クラス名・メソッド名・関数名・フィールド名はTypeScript版を維持する。既存の`PrimaryExpression`等も同じ綴りを保ち、snake_caseへ変換しない。Pythonで必要なコンストラクターだけは`__init__`とする。構文木とパーサーのgetterは同名の通常メソッドとし、`children()`・`fncName()`・`token()`のように呼び出す。`Token`の引数名はcamelCaseの`subType`・`charPos`に揃える。
 
-TypeScriptのinterfaceと無名レコードは、型付きフィールドを持つデータクラスとして実装する。ASTは親参照と元位置を持つ通常のクラスとし、変数参照・式の型・呼出し先等の対応表は構文木と別に保持する。型推論は関数の引数・戻り値を共有し、収束後に診断とスロット配置を確定する。実装言語はCPythonだが、解析対象にCPythonの任意の動的機能を認める意味ではない。
+TypeScriptのinterfaceと無名レコードは、型付きフィールドと明示的なコンストラクターを持つ通常のクラスとして実装する。ASTは親参照と元位置を持つ通常のクラスとし、変数参照・式の型・呼出し先等の対応表は構文木と別に保持する。型推論は関数の引数・戻り値を共有し、収束後に診断とスロット配置を確定する。実装は当面CPythonで実行するが、解析対象にCPythonの任意の動的機能を認める意味ではない。
 
 `loadDeviceApi(path)`と`analyzePython(module, apiPath, options)`は、ブラウザーの`AbortSignal`やHTTP取得を持ち込まず、指定したAPIファイルを同期的に読む。検証済みの定義を渡す`resolvePython(module, api, options)`は元の役割を維持する。コード生成とFormal専用の宣言・所有権解析は今回の実装に含めない。
 

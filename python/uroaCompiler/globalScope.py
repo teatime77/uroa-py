@@ -59,7 +59,10 @@ def collectScopeGlobals(
         elif isinstance(node, (Fn, ClassDefinition)):
             seen.add(node.name)
         elif isinstance(node, TypedDeclarationStatement):
-            seen.add(node.name)
+            if node.target is None:
+                seen.add(node.name)
+            else:
+                expression(node.target)
             if node.value is not None:
                 expression(node.value)
         elif isinstance(node, CallStatement):
@@ -78,13 +81,26 @@ def collectScopeGlobals(
             statement(node.block)
         elif isinstance(node, ForStatement):
             expression(node.list)
-            seen.add(node.initializer.name)
+            if isinstance(node.initializer, Variable):
+                seen.add(node.initializer.name)
+            else:
+                expression(node.initializer)
             statement(node.block)
         elif isinstance(node, BlockStatement):
             for child in node.statements:
                 statement(child)
         elif isinstance(node, Statement) and node.keyword == "import":
             seen.update(item.alias or (item.name.split(".")[0] if node.moduleName is None else item.name) for item in node.imports)
+        elif isinstance(node, Statement):
+            for term in node.terms:
+                expression(term)
+            for body in node.blocks:
+                statement(body)
+            if node.bindingName is not None:
+                seen.add(node.bindingName)
+        if isinstance(node, Statement):
+            for clause in node.clauses:
+                statement(clause)
 
     statement(block)
     return globals

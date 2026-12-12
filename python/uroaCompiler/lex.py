@@ -48,7 +48,6 @@ class Token:
     text: str  # 部品に表示する文字列。
     charPos: int  # 元のPythonソース内のUTF-16位置。自動生成命令では-1を使う。
     rawText: str  # 引用符等を含む字句の原文。構文木のソース再生成に使う。
-    sourceText: str | None  # 完全な構文解析に渡す元ソースへの共有参照。
 
     def __init__(self, type: TokenType, subType: TokenSubType, text: str, charPos: int) -> None:
         """
@@ -63,7 +62,6 @@ class Token:
         self.text = text
         self.charPos = charPos
         self.rawText = text
-        self.sourceText = None
 
 
 class _FString:
@@ -133,7 +131,6 @@ def lexicalAnalysis(text: str) -> builtins.list[Token]:
         """
         current = Token(type, subType, word, offsets[position])
         current.rawText = text[position:end]
-        current.sourceText = text
         tokens.append(current)
 
     def newlineLength(position: int) -> int:

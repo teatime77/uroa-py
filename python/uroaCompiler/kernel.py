@@ -7,39 +7,65 @@ from __future__ import annotations
 
 import builtins
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 from typing import Literal, TypeAlias
 from .syntax import (AbstractSyntaxNode, App, BlockStatement, CallStatement, ConstNum, Fn,
-    ForStatement, IfStatement, Module, RefVar, ReturnStatement, Term, WhileStatement, indexOpr)
+    ForStatement, IfStatement, Module, RefVar, ReturnStatement, Term, Variable, WhileStatement, indexOpr)
 
 
 PythonKernelType: TypeAlias = Literal["int", "float", "bool", "in_f32", "out_f32", "none", "error"]
 
 
-@dataclass(eq=False, kw_only=True)
 class PythonKernelParameter:
     """注釈から確定した仮引数。実行インデックスも先頭に保持する。"""
     name: str  # Pythonの仮引数名。
     type: PythonKernelType  # 型と入出力モード。
 
+    def __init__(self, name: str, type: PythonKernelType) -> None:
+        """各フィールドの初期値を保持する。
 
-@dataclass(eq=False, kw_only=True)
+        :param name: Pythonの仮引数名。
+        :param type: 型と入出力モード。
+        """
+        self.name = name
+        self.type = type
+
+
 class PythonKernelFunction:
     """カーネルまたは到達する純粋なスカラーヘルパーの宣言。"""
     node: Fn  # 元の関数宣言。ソース位置を診断と後段へ引き継ぐ。
     parameters: Sequence[PythonKernelParameter]  # 宣言順の仮引数。カーネルでは実行インデックスを含む。
     returnType: PythonKernelType  # 注釈で指定した戻り値型。カーネルではnone。
 
+    def __init__(self, node: Fn, parameters: Sequence[PythonKernelParameter], returnType: PythonKernelType) -> None:
+        """各フィールドの初期値を保持する。
 
-@dataclass(eq=False, kw_only=True)
+        :param node: 元の関数宣言。ソース位置を診断と後段へ引き継ぐ。
+        :param parameters: 宣言順の仮引数。カーネルでは実行インデックスを含む。
+        :param returnType: 注釈で指定した戻り値型。カーネルではnone。
+        """
+        self.node = node
+        self.parameters = parameters
+        self.returnType = returnType
+
+
 class PythonKernelLaunch:
     """コンパイル時に解決したlaunch。第1引数の関数名を実行時の値にしない。"""
     kernel: PythonKernelFunction  # 呼出すカーネルの宣言。
     count: Term  # 実行要素数の未評価式。
     arguments: Sequence[Term]  # 実行インデックスを除く、未評価の明示引数。
 
+    def __init__(self, kernel: PythonKernelFunction, count: Term, arguments: Sequence[Term]) -> None:
+        """各フィールドの初期値を保持する。
 
-@dataclass(eq=False, kw_only=True)
+        :param kernel: 呼出すカーネルの宣言。
+        :param count: 実行要素数の未評価式。
+        :param arguments: 実行インデックスを除く、未評価の明示引数。
+        """
+        self.kernel = kernel
+        self.count = count
+        self.arguments = arguments
+
+
 class PythonKernelAnalysis:
     """通常のVM型・スロット配置とは独立した、カーネルの意味解析結果。"""
     kernels: Mapping[str, PythonKernelFunction]  # モジュール直下のカーネルをPython名で引く表。
@@ -47,6 +73,21 @@ class PythonKernelAnalysis:
     types: Mapping[Term, PythonKernelType]  # カーネルとヘルパー内の式の型。
     locals: Mapping[Fn, Mapping[str, PythonKernelType]]  # 各関数の仮引数とローカル変数の単一型。
     calls: Mapping[App, PythonKernelFunction]  # 静的に解決したヘルパー呼出し。
+
+    def __init__(self, kernels: Mapping[str, PythonKernelFunction], helpers: Mapping[str, PythonKernelFunction], types: Mapping[Term, PythonKernelType], locals: Mapping[Fn, Mapping[str, PythonKernelType]], calls: Mapping[App, PythonKernelFunction]) -> None:
+        """各フィールドの初期値を保持する。
+
+        :param kernels: モジュール直下のカーネルをPython名で引く表。
+        :param helpers: カーネルから到達したスカラーヘルパー。
+        :param types: カーネルとヘルパー内の式の型。
+        :param locals: 各関数の仮引数とローカル変数の単一型。
+        :param calls: 静的に解決したヘルパー呼出し。
+        """
+        self.kernels = kernels
+        self.helpers = helpers
+        self.types = types
+        self.locals = locals
+        self.calls = calls
 
 
 def isKernelFunction(fn: Fn) -> bool:
@@ -58,12 +99,22 @@ def isKernelFunction(fn: Fn) -> bool:
     return any(isinstance(decorator, RefVar) and decorator.name == "kernel" for decorator in fn.decorators)
 
 
-@dataclass(eq=False, kw_only=True)
 class KernelScope:
     """関数ごとの固定型と、現在の経路の初期化済み変数を分けて管理する。"""
     fn: PythonKernelFunction  # 解析対象の署名。
     variables: dict[str, PythonKernelType]  # 仮引数とローカル変数の単一型。
     readonlyNames: set[str]  # 再代入を禁止する実行インデックスとforの制御変数。
+
+    def __init__(self, fn: PythonKernelFunction, variables: dict[str, PythonKernelType], readonlyNames: set[str]) -> None:
+        """各フィールドの初期値を保持する。
+
+        :param fn: 解析対象の署名。
+        :param variables: 仮引数とローカル変数の単一型。
+        :param readonlyNames: 再代入を禁止する実行インデックスとforの制御変数。
+        """
+        self.fn = fn
+        self.variables = variables
+        self.readonlyNames = readonlyNames
 
 
 def isNumeric(type: PythonKernelType) -> bool:
@@ -259,6 +310,9 @@ def analyzePythonKernels(
                 expression(statement.condition, fn, variables, initialized)
                 block(statement.block, fn, variables, initialized, readonly)
             elif isinstance(statement, ForStatement):
+                if not isinstance(statement.initializer, Variable):
+                    fail(statement, "カーネルのforは単一の変数にしてください")
+                    continue
                 if not isinstance(statement.list, App) or statement.list.fncName() != "range":
                     fail(statement, "カーネルのforはrangeだけに対応しています")
                 else:

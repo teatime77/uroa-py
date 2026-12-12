@@ -5,37 +5,59 @@ from __future__ import annotations
 
 import builtins
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from typing import Literal, NoReturn, TypeAlias
 from .syntax import AbstractSyntaxNode, KeywordArgument, Term
 
 
-@dataclass(eq=False, kw_only=True)
 class _ModuleDefinitionTypesItem:
     """TypeScriptの無名レコード（ModuleDefinitionTypesItem）に対応する型宣言。"""
     name: str  # 宣言された型名。
     kind: ModuleValueType  # JSONとC++生成器で共有する形式型。
 
+    def __init__(self, name: str, kind: ModuleValueType) -> None:
+        """各フィールドの初期値を保持する。
 
-@dataclass(eq=False, kw_only=True)
+        :param name: 宣言された型名。
+        :param kind: JSONとC++生成器で共有する形式型。
+        """
+        self.name = name
+        self.kind = kind
+
+
 class _ModuleDefinitionConstantsItem:
     """TypeScriptの無名レコード（ModuleDefinitionConstantsItem）に対応する型宣言。"""
     name: str  # モジュールに公開する定数名。
     type: Literal["dtype"]  # 定数の形式型。第1段階はdtypeだけを扱う。
 
+    def __init__(self, name: str, type: Literal["dtype"]) -> None:
+        """各フィールドの初期値を保持する。
 
-@dataclass(eq=False, kw_only=True)
+        :param name: モジュールに公開する定数名。
+        :param type: 定数の形式型。第1段階はdtypeだけを扱う。
+        """
+        self.name = name
+        self.type = type
+
+
 class _ModuleCallBindingArgumentsItem:
     """TypeScriptの無名レコード（ModuleCallBindingArgumentsItem）に対応する型宣言。"""
     parameter: ModuleParameter  # 値の対応先となる引数定義。
     value: Term  # ソース順を保持した未評価の式。
+
+    def __init__(self, parameter: ModuleParameter, value: Term) -> None:
+        """各フィールドの初期値を保持する。
+
+        :param parameter: 値の対応先となる引数定義。
+        :param value: ソース順を保持した未評価の式。
+        """
+        self.parameter = parameter
+        self.value = value
 
 
 # モジュール定義専用の型。現行VMの値スロット型とは混同しない。
 ModuleValueType: TypeAlias = Literal["shape", "dtype", "str", "device", "array_like", "ndarray"]
 
 
-@dataclass(eq=False, kw_only=True)
 class ModuleParameter:
     """位置指定と省略可能性を独立に表す引数定義。実際の既定値は保持しない。"""
     name: str  # 引数の名前。
@@ -44,8 +66,22 @@ class ModuleParameter:
     required: bool  # 未指定ならエラーにするか。
     optionId: int | None = None  # 省略可能な項目だけの宣言順番号。必須引数ならNone。
 
+    def __init__(self, name: str, type: ModuleValueType, required: bool, position: int | None = None, optionId: int | None = None) -> None:
+        """各フィールドの初期値を保持する。
 
-@dataclass(eq=False, kw_only=True)
+        :param name: 引数の名前。
+        :param type: 値に要求する型。
+        :param required: 未指定ならエラーにするか。
+        :param position: 位置指定番号。キーワード専用ならNone。
+        :param optionId: 省略可能な項目だけの宣言順番号。必須引数ならNone。
+        """
+        self.name = name
+        self.type = type
+        self.position = position
+        self.required = required
+        self.optionId = optionId
+
+
 class ModuleFunction:
     """モジュール内の関数定義。idはnativeIdではなく、モジュール内で一意の番号。"""
     id: int  # モジュール内の関数ID。
@@ -53,8 +89,20 @@ class ModuleFunction:
     parameters: builtins.list[ModuleParameter]  # 宣言順の引数情報。
     returnType: ModuleValueType  # 戻り値に要求するモジュール型。
 
+    def __init__(self, id: int, name: str, parameters: builtins.list[ModuleParameter], returnType: ModuleValueType) -> None:
+        """各フィールドの初期値を保持する。
 
-@dataclass(eq=False, kw_only=True)
+        :param id: モジュール内の関数ID。
+        :param name: 関数名。
+        :param parameters: 宣言順の引数情報。
+        :param returnType: 戻り値に要求するモジュール型。
+        """
+        self.id = id
+        self.name = name
+        self.parameters = parameters
+        self.returnType = returnType
+
+
 class ModuleDefinition:
     """機器クラスとは別に定義する組込みモジュールの名前空間。"""
     name: str  # importで使用する名前。
@@ -62,13 +110,36 @@ class ModuleDefinition:
     constants: builtins.list[_ModuleDefinitionConstantsItem]  # dtype等の定数名。値は実装側で扱う。
     functions: builtins.list[ModuleFunction]  # 宣言した関数。実行登録とは分離する。
 
+    def __init__(self, name: str, types: builtins.list[_ModuleDefinitionTypesItem], constants: builtins.list[_ModuleDefinitionConstantsItem], functions: builtins.list[ModuleFunction]) -> None:
+        """各フィールドの初期値を保持する。
 
-@dataclass(eq=False, kw_only=True)
+        :param name: importで使用する名前。
+        :param types: モジュール専用の型名と形式型。
+        :param constants: dtype等の定数名。値は実装側で扱う。
+        :param functions: 宣言した関数。実行登録とは分離する。
+        """
+        self.name = name
+        self.types = types
+        self.constants = constants
+        self.functions = functions
+
+
 class ModuleCallBinding:
     """ソース順を保持した呼出し対応。省略引数の値は補わない。"""
     module: ModuleDefinition  # importの解決先。
     definition: ModuleFunction  # 呼出し先。
     arguments: builtins.list[_ModuleCallBindingArgumentsItem]  # 必須引数のposition、optionalのoptionIdと対応する式。
+
+    def __init__(self, module: ModuleDefinition, definition: ModuleFunction, arguments: builtins.list[_ModuleCallBindingArgumentsItem]) -> None:
+        """各フィールドの初期値を保持する。
+
+        :param module: importの解決先。
+        :param definition: 呼出し先。
+        :param arguments: 必須引数のposition、optionalのoptionIdと対応する式。
+        """
+        self.module = module
+        self.definition = definition
+        self.arguments = arguments
 
 
 def invalid(path: str) -> NoReturn:
@@ -243,8 +314,7 @@ def bindModuleArguments(
     position = 0
     keywordSeen = False
     for argument in args:
-        keyword = isinstance(argument, KeywordArgument)
-        if keyword:
+        if isinstance(argument, KeywordArgument):
             keywordSeen = True
             parameter = next((item for item in definition.parameters if item.name == argument.name), None)
             value = argument.value

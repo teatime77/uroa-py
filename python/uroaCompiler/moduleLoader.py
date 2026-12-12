@@ -2,12 +2,11 @@
 
 利用者の.pyと専用の.pyiだけを読み、CPythonのimportlibやsys.pathを使わない。
 .pyiは解析用の宣言であり、ホストPythonや自作VMで実行しない。
-絶対import・from-import・別名・通常のパッケージを扱う。
-相対import・循環import・ワイルドカードimportは明示的に診断する。
+絶対・相対importと別名を扱い、循環参照では先に登録した公開宣言を共有する。
+ワイルドカードimportは対応しない。
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,7 +17,6 @@ if TYPE_CHECKING:
     from .semantic import DeviceApi, DeviceClass, PythonAnalysis, PythonAnalysisOptions, PythonBinding, PythonResolver
 
 
-@dataclass(eq=False)
 class PythonModule:
     """同じ解析で所有するモジュール・公開名・解析結果。"""
     name: str
@@ -27,6 +25,23 @@ class PythonModule:
     exports: dict[str, PythonBinding]
     analysis: PythonAnalysis
     ready: bool = False
+
+    def __init__(self, name: str, path: Path | None, module: Module, exports: dict[str, PythonBinding], analysis: PythonAnalysis, ready: bool = False) -> None:
+        """各フィールドの初期値を保持する。
+
+        :param name: nameとして保持する値。
+        :param path: pathとして保持する値。
+        :param module: moduleとして保持する値。
+        :param exports: exportsとして保持する値。
+        :param analysis: analysisとして保持する値。
+        :param ready: readyとして保持する値。
+        """
+        self.name = name
+        self.path = path
+        self.module = module
+        self.exports = exports
+        self.analysis = analysis
+        self.ready = ready
 
 
 class ModuleLoader:
@@ -48,13 +63,28 @@ class ModuleLoader:
         self.resolvers: list[PythonResolver] = []
         self.containerClasses: dict[tuple[object, ...], DeviceClass] = {}
         self.arrayClasses: dict[tuple[str, int], DeviceClass] = {}
+        self.classById: dict[int, DeviceClass] = {owner.id: owner for owner in api.classes}  # クラスIDから定義を直接引く索引。
+        self.nextId = max(self.classById, default=0) + 1
+        self.arrayParents: dict[int, int] = {}  # import全体で共有する列・配列の統合先。
+        self.builtins: PythonModule | None = None
 
     def nextClassId(self) -> int:
-        """既存APIとimport先のクラスに重複しないIDを返す。
+        """既存APIとimport先のクラスに重複しないIDを一つ予約して返す。
 
         :return: 次に使用するクラスID。
         """
-        return max((owner.id for owner in self.api.classes), default=0) + 1
+        classId = self.nextId
+        self.nextId += 1
+        return classId
+
+    def registerClass(self, owner: DeviceClass) -> None:
+        """追加したクラスを定義一覧とID索引へ同時に登録する。
+
+        :param owner: 重複しないIDを持つクラス定義。
+        """
+        self.api.classes.append(owner)
+        self.classById[owner.id] = owner
+        self.nextId = max(self.nextId, owner.id + 1)
 
     def register(self, resolver: PythonResolver) -> PythonModule:
         """importを読む前にモジュールの公開表を登録する。
@@ -66,24 +96,42 @@ class ModuleLoader:
         name = getattr(resolver, 'moduleName', path.stem if path is not None else '__main__')
         record = PythonModule(name, path, resolver.module, resolver.exports, resolver.result)
         self.modules[str(path) if path is not None else name] = record
+        if name == 'builtins':
+            self.builtins = record
         return record
 
     def load(self, name: str, importerPath: Path | None, level: int = 0) -> PythonModule:
-        """絶対モジュール名を.pyまたは.pyiへ解決して解析する。
+        """絶対または相対モジュール名を.pyまたは.pyiへ解決して解析する。
 
         ソースと宣言を読み取るだけで、対象のコードは実行しない。
 
         :param name: ドットで区切ったモジュール名。
         :param importerPath: 診断に使うimport元のファイル。
-        :param level: 相対importの深さ。現在は0だけを受理する。
+        :param level: 相対importの深さ。絶対importでは0。
         :return: 公開名と解析結果を持つモジュール。
-        :raises ValueError: 名前・相対import・循環importが未対応の場合。
+        :raises ValueError: モジュール名や相対importの深さが不正な場合。
         :raises FileNotFoundError: 対応するソース・宣言がない場合。
         """
-        from .semantic import PythonResolver
+        from .semantic import PythonAnalysisOptions, PythonResolver
 
         if level:
-            raise ValueError('相対importは現在未対応です。絶対モジュール名を指定してください')
+            if importerPath is None:
+                raise ValueError('相対importにはソースファイルの位置が必要です')
+            package = Path(importerPath).resolve().parent
+            for index in range(level - 1):
+                if not (package / '__init__.py').is_file() and not (package / '__init__.pyi').is_file():
+                    raise ValueError('相対importがパッケージの範囲を越えています')
+                package = package.parent
+            parts = []
+            current = package
+            while (current / '__init__.py').is_file() or (current / '__init__.pyi').is_file():
+                parts.insert(0, current.name)
+                current = current.parent
+            if not parts:
+                raise ValueError('相対import元がパッケージ内にありません')
+            name = '.'.join([*parts, *([name] if name else [])])
+            if current not in self.searchPaths:
+                self.searchPaths.append(current)
         if not name or any(not part.isidentifier() for part in name.split('.')):
             raise ValueError('不正なモジュール名です: ' + name)
         relative = Path(*name.split('.'))
@@ -99,13 +147,14 @@ class ModuleLoader:
             raise FileNotFoundError('モジュールの.pyまたは専用.pyiがありません: ' + name)
         cached = self.modules.get(str(path))
         if cached is not None:
-            if not cached.ready:
-                raise ValueError('循環importは現在未対応です: ' + name)
             return cached
         module = parsePython(path.read_text(encoding='utf-8'))
         module.sourcePath = path
         module.isStub = path.suffix == '.pyi'
-        options = replace(self.options, modulePath=path, moduleLoader=self)
+        options = PythonAnalysisOptions(target=self.options.target, externalKernels=self.options.externalKernels,
+                                        remote=self.options.remote, modulePath=path,
+                                        searchPaths=self.options.searchPaths, stubPaths=self.options.stubPaths,
+                                        moduleLoader=self)
         resolver = PythonResolver(module, self.api, options)
         resolver.moduleName = name
         resolver.prepare()
